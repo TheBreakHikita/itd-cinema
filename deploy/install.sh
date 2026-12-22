@@ -34,7 +34,7 @@ if command -v ss >/dev/null 2>&1; then
 fi
 
 log "Настройка сети APT (IPv6/IPv4)"
-if apt-get -o Acquire::ForceIPv6=true -o Acquire::http::Timeout=8 -o Acquire::Retries=0 update -y >/dev/null 2>&1; then
+if [ "${APT_FORCE_IPV6:-0}" = "1" ] && apt-get -o Acquire::ForceIPv6=true -o Acquire::http::Timeout=8 -o Acquire::Retries=0 update -y >/dev/null 2>&1; then
     printf 'Acquire::ForceIPv6 true;\n' > /etc/apt/apt.conf.d/99itd-force-ipv6
     echo "APT работает через IPv6."
 else
