@@ -197,8 +197,7 @@ const server = http.createServer((req, res) => {
         send(res, 400, { 'Content-Type': 'text/plain; charset=utf-8' }, 'Некорректный путь', method);
         return;
     }
-    const ext = path.extname(target).toLowerCase();
-    const cacheControl = ext === '.js' || ext === '.css' || ext === '.svg' ? 'public, max-age=3600' : 'no-cache';
+    const cacheControl = 'no-cache';
     sendFile(res, target, { cacheControl, method });
 });
 

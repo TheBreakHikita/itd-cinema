@@ -128,12 +128,8 @@ function createApp({ config, db, auth, media, screenings, playback, presence, re
         express.static(config.publicDir, {
             index: 'index.html',
             dotfiles: 'ignore',
-            setHeaders: (res, filePath) => {
-                if (filePath.includes(`${path.sep}js${path.sep}`) || filePath.includes(`${path.sep}css${path.sep}`)) {
-                    res.setHeader('Cache-Control', 'public, max-age=3600');
-                } else {
-                    res.setHeader('Cache-Control', 'no-cache');
-                }
+            setHeaders: (res) => {
+                res.setHeader('Cache-Control', 'no-cache');
             }
         })
     );

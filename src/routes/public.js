@@ -1,6 +1,6 @@
 const express = require('express');
 const { getPublicSettings } = require('../settings');
-const { listChatMessages } = require('../chat');
+const { listChatMessagesPage, CHAT_PAGE_DEFAULT, CHAT_PAGE_MAX } = require('../chat');
 const { getRequestIp } = require('../ip');
 
 function createPublicRouter({ db, playback, screenings, auth, restrictions }) {
@@ -35,6 +35,7 @@ function createPublicRouter({ db, playback, screenings, auth, restrictions }) {
         const now = Date.now();
         const settings = getPublicSettings(db);
         const mute = req.restrictionIp ? restrictions.getActiveMute(req.restrictionIp, now) : null;
+        const chatPage = listChatMessagesPage(db, { limit: CHAT_PAGE_DEFAULT });
         res.json({
             serverTimeMs: now,
             settings,
@@ -51,9 +52,47 @@ function createPublicRouter({ db, playback, screenings, auth, restrictions }) {
             chat: {
                 enabled: settings.chatEnabled,
                 slowModeSec: settings.chatSlowModeSec,
-                messages: listChatMessages(db, 100)
+                messages: chatPage.messages,
+                hasMore: chatPage.hasMore,
+                pageSize: CHAT_PAGE_DEFAULT
             }
         });
+    });
+
+    router.get('/public/chat/messages', (req, res) => {
+        let limit = CHAT_PAGE_DEFAULT;
+        if (req.query.limit !== undefined) {
+            const rawLimit = String(req.query.limit);
+            if (!/^\d+$/.test(rawLimit)) {
+                return res.status(400).json({
+                    error: { code: 'BAD_REQUEST', message: 'Параметр limit должен быть целым числом' }
+                });
+            }
+            limit = Number(rawLimit);
+            if (limit < 1 || limit > CHAT_PAGE_MAX) {
+                return res.status(400).json({
+                    error: {
+                        code: 'BAD_REQUEST',
+                        message: `Параметр limit должен быть от 1 до ${CHAT_PAGE_MAX}`
+                    }
+                });
+            }
+        }
+
+        let beforeId = null;
+        if (req.query.before !== undefined) {
+            const rawBefore = String(req.query.before);
+            if (!/^\d+$/.test(rawBefore) || Number(rawBefore) < 1) {
+                return res.status(400).json({
+                    error: { code: 'BAD_REQUEST', message: 'Параметр before должен быть положительным целым числом' }
+                });
+            }
+            beforeId = Number(rawBefore);
+        }
+
+        const page = listChatMessagesPage(db, { limit, beforeId });
+        res.set('Cache-Control', 'no-store');
+        return res.json(page);
     });
 
     router.get('/public/schedule', (req, res) => {
