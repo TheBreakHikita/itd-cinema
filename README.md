@@ -19,7 +19,7 @@ Node.js 20+ (рекомендуется 22 LTS), Express, Socket.IO, SQLite (`be
 
 ## Схема «Render + VPS»
 
-- **Render** (бесплатный Web Service, без диска) запускает `render.js` (`npm start`): раздаёт только `public/` и отдаёт `/config.js` с адресом API из переменной `ITD_API_BASE`. Базы и фильмов на Render нет.
+- **Render** (бесплатный Web Service, без диска) запускает `render.js` (`npm start`): раздаёт только `public/` и отдаёт `/config.js` с адресом API из переменной `ITD_API_BASE` (по умолчанию `https://185.72.147.26.sslip.io`). Базы и фильмов на Render нет.
 - **VPS** запускает полный backend (`server.js` + `src/worker.js`): API, Socket.IO, SQLite, медиатека, ffmpeg/yt-dlp и раздачу `/media`. В `/etc/itd-cinema/env` задаются `PUBLIC_ORIGIN=<адрес Render>`, `SELF_ORIGIN=https://<домен VPS>`, `CORS_ORIGINS=<адрес Render>`. Вход в админку с домена Render работает по токену `Authorization: Bearer` (хранится в `localStorage`), cookie оставлена как запасной вариант.
 - Прямые ссылки на `/media/...` формируются от `SELF_ORIGIN`.
 
@@ -103,7 +103,7 @@ systemctl restart itd-cinema-worker
 | `CORS_ORIGINS` | Дополнительные разрешённые Origin через запятую | — |
 | `TRUST_PROXY` | Доверие к прокси для определения IP (`loopback`, `1`, `true`) | `loopback` |
 | `COOKIE_SAMESITE` | SameSite cookie админ-сессии (`lax`, `strict`, `none`) | `lax` |
-| `ITD_API_BASE` | Адрес VPS-API для `render.js` на Render | — |
+| `ITD_API_BASE` | Адрес VPS-API для `render.js` на Render | `https://185.72.147.26.sslip.io` |
 | `HOST`, `PORT` | Адрес и порт web-процесса | `127.0.0.1`, `3000` |
 | `DATA_DIR` | Каталог данных | `./data` |
 | `ADMIN_USERNAME`, `ADMIN_PASSWORD` | Создание администратора при первом запуске | `admin`, случайный |
