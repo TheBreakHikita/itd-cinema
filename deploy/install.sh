@@ -218,6 +218,10 @@ sed "s/__DOMAIN__/${DOMAIN}/g" "$APP_DIR/deploy/Caddyfile" > /etc/caddy/Caddyfil
 if command -v caddy >/dev/null 2>&1; then
     caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 || { caddy validate --config /etc/caddy/Caddyfile; fail "Caddyfile не прошёл проверку"; }
 fi
+if id -u caddy >/dev/null 2>&1; then
+    mkdir -p /var/log/caddy
+    chown -R caddy:caddy /var/log/caddy
+fi
 systemctl enable caddy >/dev/null 2>&1 || true
 systemctl restart caddy
 
