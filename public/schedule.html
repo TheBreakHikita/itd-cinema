@@ -1,42 +1,55 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Афиша - Sync Cinema</title>
-    <link rel="stylesheet" href="style.css">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#121212">
+    <title>Афиша сеансов — ИТД Cinema</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/style.css">
+    <script src="/config.js"></script>
+    <script src="/js/common.js" defer></script>
+    <script src="/js/schedule.js" defer></script>
 </head>
-<body>
-    <header>
-        <h1>
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#0a84ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
-            Афиша сеансов
+<body class="schedule-page">
+    <header class="topbar">
+        <h1 class="brand">
+            <svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#0a84ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+            <span id="site-title">ИТД Cinema</span>
         </h1>
-        <a href="index.html" class="nav-btn">Вернуться в зал</a>
+        <nav class="topbar-actions">
+            <a href="/" class="btn btn-secondary">
+                <span class="label-long">Вернуться в зал</span>
+                <span class="label-short">В зал</span>
+            </a>
+        </nav>
     </header>
 
-    <div class="schedule-container" id="schedule-list">
-        <!-- Карточки будут загружаться динамически через JS -->
+    <div id="ban-overlay" class="restriction-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="ban-title">
+        <div class="restriction-box">
+            <div class="restriction-icon" aria-hidden="true">⛔</div>
+            <h2 id="ban-title">Доступ ограничен</h2>
+            <p class="muted">Администратор заблокировал доступ к кинотеатру с вашего IP-адреса.</p>
+            <p id="ban-reason" class="restriction-reason"></p>
+            <p id="ban-until" class="muted"></p>
+            <button id="ban-refresh-btn" class="btn btn-primary btn-block" type="button">Проверить снова</button>
+        </div>
     </div>
 
-    <script src="/socket.io/socket.io.js"></script>
-    <script>
-        const socket = io();
-        const scheduleList = document.getElementById('schedule-list');
+    <main class="schedule-page-main">
+        <section class="page-head">
+            <div>
+                <span class="eyebrow">Расписание показов</span>
+                <h2>Афиша сеансов</h2>
+                <p class="muted" id="schedule-subtitle">Актуальное расписание общего зала</p>
+            </div>
+            <a href="/" class="btn btn-primary">Смотреть в зале</a>
+        </section>
+        <div id="schedule-list" class="schedule-list" aria-live="polite">
+            <div class="empty-state">Загрузка афиши…</div>
+        </div>
+    </main>
 
-        socket.on('update-schedule', (schedule) => {
-            scheduleList.innerHTML = '';
-            schedule.forEach(movie => {
-                const card = document.createElement('div');
-                card.classList.add('movie-card');
-                card.innerHTML = `
-                    <h3>🎬 ${movie.title}</h3>
-                    <p><strong>Время:</strong> ${movie.time}</p>
-                    <p><strong>Жанр:</strong> ${movie.genre}</p>
-                `;
-                scheduleList.appendChild(card);
-            });
-        });
-    </script>
+    <script src="/js/socket.io.min.js"></script>
 </body>
 </html>

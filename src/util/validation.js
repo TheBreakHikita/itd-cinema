@@ -1,0 +1,187 @@
+﻿const { z } = require('zod');
+const net = require('net');
+const { isValidTimezone, LOCAL_DATETIME_RE } = require('./time');
+const { normalizeIp } = require('../ip');
+
+const emptyToNull = (value) => {
+    if (typeof value === 'string') {
+        const trimmed = value.trim();
+        return trimmed === '' ? null : trimmed;
+    }
+    return value === undefined ? undefined : value;
+};
+
+const optionalText = (max) =>
+    z.preprocess(emptyToNull, z.string().max(max).nullable().optional());
+
+const booleanField = z.preprocess((value) => {
+    if (typeof value === 'string') {
+        const normalized = value.trim().toLowerCase();
+        if (['true', '1', 'on', 'yes'].includes(normalized)) return true;
+        if (['false', '0', 'off', 'no', ''].includes(normalized)) return false;
+    }
+    return value;
+}, z.boolean());
+
+const loginSchema = z.object({
+    username: z.string().trim().min(1).max(64),
+    password: z.string().min(1).max(200)
+});
+
+const mediaFieldsSchema = z.object({
+    title: optionalText(120),
+    genre: optionalText(60),
+    description: optionalText(2000)
+});
+
+const uploadInitSchema = z.object({
+    name: z.string().trim().min(1).max(255),
+    size: z.coerce.number().int().positive(),
+    title: optionalText(120),
+    genre: optionalText(60),
+    description: optionalText(2000)
+});
+
+const mediaPatchSchema = z.object({
+    title: z.string().trim().min(1).max(120).optional(),
+    genre: z.preprocess((v) => (typeof v === 'string' ? v.trim() : v), z.string().max(60)).optional(),
+    description: z.preprocess((v) => (typeof v === 'string' ? v.trim() : v), z.string().max(2000)).optional()
+});
+
+const youtubeSchema = z.object({
+    url: z.string().trim().min(8).max(1000),
+    title: optionalText(120),
+    genre: optionalText(60),
+    description: optionalText(2000)
+});
+
+const screeningBase = {
+    mediaId: z.coerce.number().int().positive(),
+    startsAtLocal: z.string().regex(LOCAL_DATETIME_RE, 'Укажите дату и время в формате YYYY-MM-DDTHH:mm'),
+    autoStart: booleanField.optional(),
+    titleOverride: optionalText(120),
+    genreOverride: optionalText(60)
+};
+
+const screeningCreateSchema = z.object({
+    ...screeningBase,
+    autoStart: booleanField.optional().default(true)
+});
+
+const screeningPatchSchema = z.object({
+    mediaId: z.coerce.number().int().positive().optional(),
+    startsAtLocal: z.string().regex(LOCAL_DATETIME_RE, 'Укажите дату и время в формате YYYY-MM-DDTHH:mm').optional(),
+    autoStart: booleanField.optional(),
+    titleOverride: optionalText(120),
+    genreOverride: optionalText(60),
+    status: z.enum(['scheduled', 'cancelled']).optional()
+});
+
+const timezoneSchema = z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .refine(isValidTimezone, 'Неизвестный часовой пояс');
+
+const bannedWordsSchema = z
+    .array(z.string().trim().min(1).max(50))
+    .max(200)
+    .transform((words) => Array.from(new Set(words.map((w) => w.toLowerCase()))));
+
+const settingsPatchSchema = z.object({
+    siteTitle: z.string().trim().min(1).max(80).optional(),
+    hallName: z.string().trim().min(1).max(80).optional(),
+    timezone: timezoneSchema.optional(),
+    autoStartGraceMin: z.coerce.number().int().min(0).max(240).optional(),
+    chatEnabled: booleanField.optional(),
+    chatSlowModeSec: z.coerce.number().int().min(0).max(300).optional(),
+    bannedWords: z.preprocess((value) => {
+        if (typeof value === 'string') {
+            return value
+                .split(/[\n,]+/)
+                .map((w) => w.trim())
+                .filter(Boolean);
+        }
+        return value;
+    }, bannedWordsSchema.optional())
+});
+
+const passwordSchema = z.object({
+    currentPassword: z.string().min(1).max(200),
+    newPassword: z.string().min(10, 'Новый пароль должен быть не короче 10 символов').max(200)
+});
+
+const playbackStartSchema = z.object({
+    mediaId: z.coerce.number().int().positive(),
+    screeningId: z.coerce.number().int().positive().optional()
+});
+
+const seekSchema = z.object({
+    positionSec: z.coerce.number().finite().min(0).max(24 * 60 * 60)
+});
+
+const registerSchema = z.object({
+    nickname: z.string().trim().min(1).max(32)
+});
+
+const chatMessageSchema = z.object({
+    text: z.string().trim().min(1).max(500)
+});
+
+const restrictionIpSchema = z
+    .string()
+    .trim()
+    .min(2, 'Укажите IP-адрес')
+    .max(64, 'IP-адрес слишком длинный')
+    .transform((value) => normalizeIp(value))
+    .refine((value) => net.isIP(value) !== 0, 'Некорректный IP-адрес');
+
+const restrictionDurationSchema = z.preprocess((value) => {
+    if (value === '' || value === null || value === undefined) return null;
+    if (typeof value === 'string') {
+        const num = Number(value);
+        return Number.isFinite(num) ? num : value;
+    }
+    return value;
+}, z.union([z.number().int().min(1, 'Минимальный срок — 1 минута').max(525600, 'Слишком большой срок'), z.null()]));
+
+const restrictionSetSchema = z.object({
+    ip: restrictionIpSchema,
+    reason: z.string().trim().min(1, 'Укажите причину ограничения').max(300, 'Причина слишком длинная'),
+    durationMinutes: restrictionDurationSchema
+});
+
+const restrictionIpOnlySchema = z.object({
+    ip: restrictionIpSchema
+});
+
+const screeningVisibilitySchema = z.object({
+    hidden: booleanField
+});
+
+function formatZodError(error) {
+    const first = error.issues && error.issues[0];
+    if (!first) return 'Некорректные данные';
+    return first.message || 'Некорректные данные';
+}
+
+module.exports = {
+    loginSchema,
+    mediaFieldsSchema,
+    uploadInitSchema,
+    mediaPatchSchema,
+    youtubeSchema,
+    screeningCreateSchema,
+    screeningPatchSchema,
+    settingsPatchSchema,
+    passwordSchema,
+    playbackStartSchema,
+    seekSchema,
+    registerSchema,
+    chatMessageSchema,
+    restrictionSetSchema,
+    restrictionIpOnlySchema,
+    screeningVisibilitySchema,
+    formatZodError
+};

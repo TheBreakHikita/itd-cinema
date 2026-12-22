@@ -1,0 +1,28 @@
+__DOMAIN__ {
+    encode zstd gzip
+
+    request_body {
+        max_size 8GB
+    }
+
+    header {
+        -Server
+        Strict-Transport-Security "max-age=15552000"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "no-referrer"
+    }
+
+    handle {
+        reverse_proxy 127.0.0.1:3000 {
+            flush_interval -1
+        }
+    }
+
+    log {
+        output file /var/log/caddy/itd-cinema-access.log {
+            roll_size 50mb
+            roll_keep 5
+        }
+    }
+}

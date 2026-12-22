@@ -1,0 +1,1590 @@
+(function () {
+    'use strict';
+
+    const {
+        $,
+        $$,
+        api,
+        apiUrl,
+        assetUrl,
+        socketIo,
+        setAdminToken,
+        getAdminToken,
+        showToast,
+        formatDuration,
+        formatBytes,
+        formatDateTime,
+        formatRestrictionUntil,
+        toLocalInput,
+        createClock,
+        statusLabel
+    } = window.ITD;
+
+    // --- DOM ---
+    const adminLogin = $('#admin-login');
+    const adminLoginForm = $('#admin-login-form');
+    const adminUsername = $('#admin-username');
+    const adminPassword = $('#admin-password');
+    const adminLoginError = $('#admin-login-error');
+    const adminLoginBtn = $('#admin-login-btn');
+    const adminApp = $('#admin-app');
+    const logoutBtn = $('#logout-btn');
+    const connBanner = $('#conn-banner');
+    const tabButtons = $$('.tab-btn');
+    const tabPanels = $$('.tab-panel');
+
+    const liveStateBadge = $('#live-state-badge');
+    const liveIdle = $('#live-idle');
+    const liveActive = $('#live-active');
+    const liveTitle = $('#live-title');
+    const liveMeta = $('#live-meta');
+    const liveCurrent = $('#live-current');
+    const liveDuration = $('#live-duration');
+    const seekRange = $('#seek-range');
+    const btnPause = $('#btn-pause');
+    const btnResume = $('#btn-resume');
+    const btnRestart = $('#btn-restart');
+    const btnEnd = $('#btn-end');
+    const liveStartForm = $('#live-start-form');
+    const liveMediaSelect = $('#live-media-select');
+    const usersList = $('#users-list');
+    const usersCount = $('#users-count');
+    const restrictionsList = $('#restrictions-list');
+    const restrictionsCount = $('#restrictions-count');
+    const manualIp = $('#manual-ip');
+    const manualMuteBtn = $('#manual-mute-btn');
+    const manualBanBtn = $('#manual-ban-btn');
+
+    const uploadForm = $('#upload-form');
+    const uploadFile = $('#upload-file');
+    const uploadTitle = $('#upload-title');
+    const uploadGenre = $('#upload-genre');
+    const uploadDescription = $('#upload-description');
+    const uploadBtn = $('#upload-btn');
+    const uploadProgress = $('#upload-progress');
+    const uploadBar = $('#upload-bar');
+    const uploadProgressText = $('#upload-progress-text');
+    const uploadCancelBtn = $('#upload-cancel-btn');
+    const youtubeForm = $('#youtube-form');
+    const ytUrl = $('#yt-url');
+    const ytTitle = $('#yt-title');
+    const ytGenre = $('#yt-genre');
+    const ytDescription = $('#yt-description');
+    const youtubeBtn = $('#youtube-btn');
+    const mediaList = $('#media-list');
+    const mediaCount = $('#media-count');
+
+    const editModal = $('#edit-modal');
+    const editForm = $('#edit-form');
+    const editId = $('#edit-id');
+    const editTitle = $('#edit-title');
+    const editGenre = $('#edit-genre');
+    const editDescription = $('#edit-description');
+
+    const restrictionModal = $('#restriction-modal');
+    const restrictionForm = $('#restriction-form');
+    const restrictionModalTitle = $('#restriction-modal-title');
+    const restrictionIp = $('#restriction-ip');
+    const restrictionKind = $('#restriction-kind');
+    const restrictionTarget = $('#restriction-target');
+    const restrictionReason = $('#restriction-reason');
+    const restrictionDuration = $('#restriction-duration');
+    const restrictionCustom = $('#restriction-custom');
+    const restrictionCustomValue = $('#restriction-custom-value');
+    const restrictionCustomUnit = $('#restriction-custom-unit');
+    const restrictionWarning = $('#restriction-warning');
+    const restrictionSubmit = $('#restriction-submit');
+    const restrictionModalClose = $('#restriction-modal-close');
+    const restrictionCancel = $('#restriction-cancel');
+
+    const screeningForm = $('#screening-form');
+    const screeningFormTitle = $('#screening-form-title');
+    const screeningTzHint = $('#screening-tz-hint');
+    const screeningId = $('#screening-id');
+    const screeningMedia = $('#screening-media');
+    const screeningStarts = $('#screening-starts');
+    const screeningTitleOverride = $('#screening-title-override');
+    const screeningGenreOverride = $('#screening-genre-override');
+    const screeningAuto = $('#screening-auto');
+    const screeningSubmit = $('#screening-submit');
+    const screeningCancelEdit = $('#screening-cancel-edit');
+    const screeningsList = $('#screenings-list');
+
+    const chatSettingsForm = $('#chat-settings-form');
+    const chatEnabled = $('#chat-enabled');
+    const chatSlow = $('#chat-slow');
+    const chatBanned = $('#chat-banned');
+    const chatModerationList = $('#chat-moderation-list');
+    const chatClearBtn = $('#chat-clear-btn');
+
+    const settingsForm = $('#settings-form');
+    const siteTitleInput = $('#site-title-input');
+    const hallNameInput = $('#hall-name-input');
+    const timezoneSelect = $('#timezone-select');
+    const autoGraceInput = $('#auto-grace-input');
+    const passwordForm = $('#password-form');
+    const currentPassword = $('#current-password');
+    const newPassword = $('#new-password');
+    const confirmPassword = $('#confirm-password');
+
+    // --- Состояние ---
+    let socket = null;
+    let clock = null;
+    let state = null;
+    let authenticated = false;
+    let formsInitialized = false;
+    let currentTab = 'live';
+    let refreshInFlight = false;
+    let refreshQueued = false;
+    let refreshTimer = null;
+    let seekDragging = false;
+    let timezonePopulated = false;
+    let activeUploadXhr = null;
+    let activeUploadId = null;
+    let uploadCancelled = false;
+    let restrictionsRefreshTimer = null;
+    let restrictionSubmitting = false;
+
+    function initSocket() {
+        if (socket) return;
+        socket = socketIo();
+        clock = createClock(socket);
+
+        socket.on('connect', async () => {
+            connBanner.classList.add('hidden');
+            if (!authenticated) return;
+            await clock.sync();
+            renderPlayback();
+            refreshState();
+        });
+        socket.on('disconnect', () => {
+            if (authenticated) connBanner.classList.remove('hidden');
+        });
+        socket.on('connect_error', () => {
+            if (authenticated) connBanner.classList.remove('hidden');
+        });
+        socket.on('playback:state', (snapshot) => {
+            if (!state) return;
+            state.playback = snapshot;
+            renderPlayback();
+            renderScreenings();
+        });
+        socket.on('admin:users', (users) => {
+            if (!state) return;
+            state.users = users || [];
+            renderUsers();
+        });
+        socket.on('admin:refresh', () => scheduleRefresh(250));
+        socket.on('schedule:changed', () => scheduleRefresh(200));
+        socket.on('settings:updated', () => scheduleRefresh(150));
+        socket.on('chat:status', () => scheduleRefresh(150));
+        socket.on('chat:message', () => scheduleRefresh(150));
+        socket.on('chat:deleted', () => scheduleRefresh(150));
+        socket.on('chat:cleared', () => scheduleRefresh(150));
+    }
+
+    function scheduleRefresh(delay = 150) {
+        clearTimeout(refreshTimer);
+        refreshTimer = setTimeout(() => refreshState(), delay);
+    }
+
+    async function handleError(err, fallback = 'Произошла ошибка') {
+        if (err && err.status === 401) {
+            onUnauthorized();
+            return;
+        }
+        showToast((err && err.message) || fallback, 'error');
+    }
+
+    class UploadCancelledError extends Error {
+        constructor() {
+            super('Загрузка отменена');
+            this.cancelled = true;
+        }
+    }
+
+    function delay(ms) {
+        return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    function sendUploadChunk(uploadId, index, blob, onProgress) {
+        return new Promise((resolve, reject) => {
+            const xhr = new XMLHttpRequest();
+            activeUploadXhr = xhr;
+            let settled = false;
+            const finish = (fn, value) => {
+                if (settled) return;
+                settled = true;
+                if (activeUploadXhr === xhr) activeUploadXhr = null;
+                fn(value);
+            };
+            xhr.open('PUT', apiUrl(`/api/admin/media/upload/${encodeURIComponent(uploadId)}/chunk/${index}`));
+            xhr.withCredentials = true;
+            xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+            const token = getAdminToken();
+            if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+            xhr.timeout = 5 * 60 * 1000;
+            xhr.upload.onprogress = (ev) => {
+                if (ev.lengthComputable && onProgress) onProgress(ev.loaded, ev.total);
+            };
+            xhr.onload = () => {
+                let data = null;
+                try {
+                    data = JSON.parse(xhr.responseText);
+                } catch {
+                    data = null;
+                }
+                if (xhr.status === 401) {
+                    onUnauthorized();
+                    finish(reject, new Error('Требуется повторный вход'));
+                    return;
+                }
+                if (xhr.status >= 200 && xhr.status < 300) {
+                    finish(resolve, data);
+                    return;
+                }
+                const err = new Error(
+                    (data && data.error && data.error.message) || `Ошибка загрузки части (${xhr.status})`
+                );
+                err.status = xhr.status;
+                err.code = data && data.error && data.error.code;
+                finish(reject, err);
+            };
+            xhr.onerror = () => finish(reject, new Error('Ошибка сети при загрузке файла'));
+            xhr.onabort = () => finish(reject, new UploadCancelledError());
+            xhr.ontimeout = () => finish(reject, new Error('Превышено время ожидания загрузки части'));
+            xhr.send(blob);
+        });
+    }
+
+    async function refreshState() {
+        if (!authenticated) return;
+        if (refreshInFlight) {
+            refreshQueued = true;
+            return;
+        }
+        refreshInFlight = true;
+        try {
+            const data = await api('/api/admin/state');
+            state = data;
+            renderAll();
+        } catch (err) {
+            if (err.status === 401) onUnauthorized();
+            // сетевые ошибки не спамим: баннер соединения уже показан
+        } finally {
+            refreshInFlight = false;
+            if (refreshQueued) {
+                refreshQueued = false;
+                scheduleRefresh(50);
+            }
+        }
+    }
+
+    function renderAll() {
+        if (!state) return;
+        renderMediaSelects();
+        renderPlayback();
+        renderUsers();
+        renderRestrictions();
+        renderMedia();
+        renderScreenings();
+        renderChatModeration();
+        if (!formsInitialized) {
+            fillSettingsForms();
+            formsInitialized = true;
+        }
+    }
+
+    // --- Авторизация ---
+    function showLoginError(message) {
+        adminLoginError.textContent = message;
+        adminLoginError.classList.remove('hidden');
+    }
+
+    function showLogin() {
+        authenticated = false;
+        setAdminToken('');
+        if (activeUploadXhr) {
+            uploadCancelled = false;
+            try {
+                activeUploadXhr.abort();
+            } catch {
+                // ignore
+            }
+            activeUploadXhr = null;
+        }
+        activeUploadId = null;
+        closeRestrictionModal();
+        adminLogin.classList.remove('hidden');
+        adminApp.classList.add('hidden');
+        logoutBtn.classList.add('hidden');
+        connBanner.classList.add('hidden');
+        if (socket) socket.disconnect();
+    }
+
+    function onUnauthorized() {
+        showLogin();
+        showLoginError('Сессия истекла. Войдите снова.');
+    }
+
+    function onAuthenticated() {
+        authenticated = true;
+        formsInitialized = false;
+        adminLogin.classList.add('hidden');
+        adminApp.classList.remove('hidden');
+        logoutBtn.classList.remove('hidden');
+        adminLoginError.classList.add('hidden');
+        adminPassword.value = '';
+        initSocket();
+        socket.auth = getAdminToken() ? { token: getAdminToken() } : {};
+        if (!socket.connected) socket.connect();
+        refreshState();
+    }
+
+    adminLoginForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        adminLoginError.classList.add('hidden');
+        const username = adminUsername.value.trim();
+        const password = adminPassword.value;
+        if (!username || !password) {
+            showLoginError('Введите логин и пароль');
+            return;
+        }
+        adminLoginBtn.disabled = true;
+        try {
+            const data = await api('/api/admin/login', { method: 'POST', body: { username, password } });
+            setAdminToken(data && data.token);
+            onAuthenticated();
+            showToast('Вход выполнен', 'success');
+        } catch (err) {
+            showLoginError(err.message || 'Не удалось войти');
+        } finally {
+            adminLoginBtn.disabled = false;
+        }
+    });
+
+    logoutBtn.addEventListener('click', async () => {
+        try {
+            await api('/api/admin/logout', { method: 'POST' });
+        } catch {
+            // всё равно выходим локально
+        }
+        authenticated = false;
+        setAdminToken('');
+        if (socket) socket.disconnect();
+        location.reload();
+    });
+
+    // --- Вкладки ---
+    function switchTab(tab) {
+        currentTab = tab;
+        tabButtons.forEach((btn) => btn.classList.toggle('active', btn.dataset.tab === tab));
+        tabPanels.forEach((panel) => panel.classList.toggle('active', panel.dataset.tabPanel === tab));
+        const activeBtn = tabButtons.find((btn) => btn.dataset.tab === tab);
+        if (activeBtn && typeof activeBtn.scrollIntoView === 'function') {
+            try {
+                activeBtn.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+            } catch {
+                // ignore older browsers
+            }
+        }
+        if (authenticated) refreshState();
+    }
+
+    tabButtons.forEach((btn) => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
+
+    // --- Общие помощники ---
+    function makeEl(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined && text !== null) node.textContent = text;
+        return node;
+    }
+
+    function makeButton(label, { action, id, className = 'btn btn-secondary btn-small', title, disabled = false, type = 'button' }) {
+        const btn = document.createElement('button');
+        btn.type = type;
+        btn.className = className;
+        btn.textContent = label;
+        if (action) btn.dataset.action = action;
+        if (id !== undefined) btn.dataset.id = String(id);
+        if (title) btn.title = title;
+        btn.disabled = Boolean(disabled);
+        return btn;
+    }
+
+    function makeBadge(text, status) {
+        const badge = makeEl('span', `badge badge-${status}`, text);
+        return badge;
+    }
+
+    function makeIpButton(label, action, ip, className = 'btn btn-secondary btn-small') {
+        const btn = makeButton(label, { action, className });
+        btn.dataset.ip = ip;
+        return btn;
+    }
+
+    function restrictionMaps() {
+        const source = (state && state.restrictions) || { mutes: [], bans: [] };
+        return {
+            mutes: new Map((source.mutes || []).map((item) => [item.ip, item])),
+            bans: new Map((source.bans || []).map((item) => [item.ip, item]))
+        };
+    }
+
+    function emptyRow(colspan, text) {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = colspan;
+        td.className = 'table-empty';
+        td.textContent = text;
+        tr.appendChild(td);
+        return tr;
+    }
+
+    // --- Селекты медиа ---
+    function fillMediaSelect(select, items, placeholder) {
+        const previous = select.value;
+        select.textContent = '';
+        if (!items.length) {
+            const option = document.createElement('option');
+            option.value = '';
+            option.textContent = placeholder;
+            select.appendChild(option);
+            select.disabled = true;
+            return;
+        }
+        select.disabled = false;
+        for (const item of items) {
+            const option = document.createElement('option');
+            option.value = String(item.id);
+            option.textContent = `${item.title} · ${formatDuration(item.durationSec)}`;
+            select.appendChild(option);
+        }
+        if (Array.from(select.options).some((o) => o.value === previous)) select.value = previous;
+    }
+
+    function renderMediaSelects() {
+        const ready = state.media.filter((m) => m.status === 'ready');
+        fillMediaSelect(liveMediaSelect, ready, 'Нет готовых фильмов');
+        fillMediaSelect(screeningMedia, ready, 'Нет готовых фильмов');
+    }
+
+    // --- Эфир ---
+    function computeLivePosition(snapshot) {
+        if (!snapshot || !snapshot.active) return 0;
+        let pos = Number(snapshot.positionSec) || 0;
+        if (snapshot.isPlaying) {
+            pos += Math.max(0, clock.now() - Number(snapshot.serverTimeMs || 0)) / 1000;
+        }
+        return Math.min(Math.max(pos, 0), Number(snapshot.durationSec) || 0);
+    }
+
+    function renderPlayback() {
+        if (!state) return;
+        const snap = state.playback;
+        const active = Boolean(snap && snap.active);
+        liveIdle.classList.toggle('hidden', active);
+        liveActive.classList.toggle('hidden', !active);
+        if (!active) {
+            liveStateBadge.textContent = 'Свободно';
+            liveStateBadge.className = 'badge badge-idle';
+            liveCurrent.textContent = '0:00';
+            liveDuration.textContent = '0:00';
+            seekRange.max = '100';
+            seekRange.value = '0';
+            return;
+        }
+        liveStateBadge.textContent = snap.isPlaying ? 'Идёт показ' : 'Пауза';
+        liveStateBadge.className = `badge ${snap.isPlaying ? 'badge-live' : 'badge-paused'}`;
+        liveTitle.textContent = snap.media ? snap.media.title : 'Фильм';
+        const meta = [];
+        if (snap.media && snap.media.genre) meta.push(snap.media.genre);
+        meta.push(`Длительность ${formatDuration(snap.durationSec)}`);
+        if (snap.screeningId) meta.push(`Сеанс #${snap.screeningId}`);
+        liveMeta.textContent = meta.join(' · ');
+        btnPause.disabled = !snap.isPlaying;
+        btnResume.disabled = Boolean(snap.isPlaying);
+        seekRange.max = String(Math.max(0.1, Number(snap.durationSec) || 0));
+        liveDuration.textContent = formatDuration(snap.durationSec);
+        tickLive();
+    }
+
+    function tickLive() {
+        if (!state || !state.playback || !state.playback.active) return;
+        const snap = state.playback;
+        const pos = computeLivePosition(snap);
+        liveCurrent.textContent = formatDuration(pos);
+        if (!seekDragging) seekRange.value = String(pos);
+    }
+
+    setInterval(tickLive, 500);
+    setInterval(() => {
+        if (authenticated && socket && socket.connected) clock.sync().then(renderPlayback);
+    }, 30000);
+
+    seekRange.addEventListener('pointerdown', () => {
+        seekDragging = true;
+    });
+    window.addEventListener('pointerup', () => {
+        if (seekDragging) {
+            seekDragging = false;
+            tickLive();
+        }
+    });
+    seekRange.addEventListener('input', () => {
+        seekDragging = true;
+        liveCurrent.textContent = formatDuration(Number(seekRange.value) || 0);
+    });
+    seekRange.addEventListener('change', async () => {
+        seekDragging = false;
+        const position = Number(seekRange.value) || 0;
+        try {
+            const data = await api('/api/admin/playback/seek', { method: 'POST', body: { positionSec: position } });
+            state.playback = data.playback;
+            renderPlayback();
+        } catch (err) {
+            await handleError(err, 'Не удалось перемотать видео');
+        }
+    });
+
+    btnPause.addEventListener('click', async () => {
+        try {
+            const data = await api('/api/admin/playback/pause', { method: 'POST' });
+            state.playback = data.playback;
+            renderPlayback();
+        } catch (err) {
+            await handleError(err, 'Не удалось поставить паузу');
+        }
+    });
+
+    btnResume.addEventListener('click', async () => {
+        try {
+            const data = await api('/api/admin/playback/resume', { method: 'POST' });
+            state.playback = data.playback;
+            renderPlayback();
+        } catch (err) {
+            await handleError(err, 'Не удалось продолжить показ');
+        }
+    });
+
+    btnRestart.addEventListener('click', async () => {
+        await seekTo(0);
+    });
+
+    btnEnd.addEventListener('click', async () => {
+        if (!confirm('Завершить показ для всех зрителей?')) return;
+        try {
+            const data = await api('/api/admin/playback/end', { method: 'POST' });
+            state.playback = data.playback;
+            renderPlayback();
+            showToast('Показ завершён', 'success');
+            refreshState();
+        } catch (err) {
+            await handleError(err, 'Не удалось завершить показ');
+        }
+    });
+
+    async function seekTo(seconds) {
+        try {
+            const data = await api('/api/admin/playback/seek', { method: 'POST', body: { positionSec: seconds } });
+            state.playback = data.playback;
+            renderPlayback();
+        } catch (err) {
+            await handleError(err, 'Не удалось перемотать видео');
+        }
+    }
+
+    liveStartForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const mediaId = Number(liveMediaSelect.value);
+        if (!mediaId) {
+            showToast('Выберите готовый фильм', 'error');
+            return;
+        }
+        if (state.playback && state.playback.active) {
+            if (!confirm('Сейчас идёт другой показ. Заменить его выбранным фильмом?')) return;
+        }
+        try {
+            const data = await api('/api/admin/playback/start', { method: 'POST', body: { mediaId } });
+            state.playback = data.playback;
+            renderPlayback();
+            renderScreenings();
+            showToast('Показ запущен для всех зрителей', 'success');
+            refreshState();
+        } catch (err) {
+            await handleError(err, 'Не удалось запустить показ');
+        }
+    });
+
+    function renderUsers() {
+        usersList.textContent = '';
+        const users = state.users || [];
+        const { mutes, bans } = restrictionMaps();
+        usersCount.textContent = `${users.length} чел.`;
+        if (!users.length) {
+            usersList.appendChild(emptyRow(4, 'В зале пока нет зрителей'));
+            return;
+        }
+        for (const user of users) {
+            const tr = document.createElement('tr');
+            const tdNick = document.createElement('td');
+            tdNick.dataset.label = 'Никнейм';
+            tdNick.appendChild(makeEl('strong', '', user.nickname));
+            const tdIp = document.createElement('td');
+            tdIp.dataset.label = 'IP-адрес';
+            tdIp.appendChild(makeEl('code', '', user.ip || '—'));
+            const tdBrowser = document.createElement('td');
+            tdBrowser.dataset.label = 'Браузер';
+            tdBrowser.className = 'browser-cell';
+            tdBrowser.textContent = user.browser || '—';
+            const tdActions = document.createElement('td');
+            tdActions.dataset.label = 'Действия';
+            const actions = makeEl('div', 'row-actions');
+            const ip = user.ip || '';
+            const muted = mutes.get(ip);
+            const banned = bans.get(ip);
+            if (banned) {
+                actions.appendChild(makeBadge('Бан', 'failed'));
+                actions.appendChild(makeIpButton('Разбанить', 'unban', ip, 'btn btn-secondary btn-small'));
+            } else if (muted) {
+                actions.appendChild(makeBadge('Мут', 'paused'));
+                actions.appendChild(makeIpButton('Размутить', 'unmute', ip, 'btn btn-secondary btn-small'));
+                actions.appendChild(makeIpButton('Забанить', 'ban', ip, 'btn btn-danger btn-small'));
+            } else {
+                actions.appendChild(makeIpButton('Замутить', 'mute', ip));
+                actions.appendChild(makeIpButton('Забанить', 'ban', ip, 'btn btn-danger btn-small'));
+            }
+            tdActions.appendChild(actions);
+            tr.append(tdNick, tdIp, tdBrowser, tdActions);
+            usersList.appendChild(tr);
+        }
+    }
+
+    function renderRestrictions() {
+        if (!restrictionsList) return;
+        restrictionsList.textContent = '';
+        const { mutes, bans } = restrictionMaps();
+        const items = [];
+        for (const ban of bans.values()) items.push({ ...ban, type: 'ban' });
+        for (const mute of mutes.values()) items.push({ ...mute, type: 'mute' });
+        items.sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+        restrictionsCount.textContent = `${items.length} шт.`;
+
+        if (!items.length) {
+            restrictionsList.appendChild(emptyRow(5, 'Активных мутов и банов нет'));
+        } else {
+            const tz = state.settings.timezone;
+            for (const item of items) {
+                const tr = document.createElement('tr');
+                const tdIp = document.createElement('td');
+                tdIp.dataset.label = 'IP-адрес';
+                tdIp.appendChild(makeEl('code', '', item.ip));
+                const tdType = document.createElement('td');
+                tdType.dataset.label = 'Тип';
+                tdType.appendChild(makeBadge(item.type === 'ban' ? 'Бан' : 'Мут', item.type === 'ban' ? 'failed' : 'paused'));
+                const tdReason = document.createElement('td');
+                tdReason.dataset.label = 'Причина';
+                tdReason.className = 'restriction-reason-cell';
+                tdReason.textContent = item.reason;
+                const tdUntil = document.createElement('td');
+                tdUntil.dataset.label = 'Действует до';
+                tdUntil.textContent = formatRestrictionUntil(item.expiresAt, tz);
+                const tdActions = document.createElement('td');
+                tdActions.dataset.label = 'Действия';
+                const actions = makeEl('div', 'row-actions');
+                actions.appendChild(
+                    makeIpButton(
+                        item.type === 'ban' ? 'Разбанить' : 'Размутить',
+                        item.type === 'ban' ? 'unban' : 'unmute',
+                        item.ip,
+                        'btn btn-secondary btn-small'
+                    )
+                );
+                tdActions.appendChild(actions);
+                tr.append(tdIp, tdType, tdReason, tdUntil, tdActions);
+                restrictionsList.appendChild(tr);
+            }
+        }
+
+        if (restrictionsRefreshTimer) {
+            clearTimeout(restrictionsRefreshTimer);
+            restrictionsRefreshTimer = null;
+        }
+        const upcoming = items
+            .map((item) => Number(item.expiresAt) || 0)
+            .filter((value) => value > Date.now());
+        if (upcoming.length) {
+            const delay = Math.min(Math.min(...upcoming) - Date.now() + 1200, 2147483647);
+            restrictionsRefreshTimer = setTimeout(() => {
+                if (authenticated) refreshState();
+            }, Math.max(1000, delay));
+        }
+    }
+
+    function restrictionWarningText(kind, ip) {
+        const own = Boolean(state && state.adminIp && ip && state.adminIp === ip);
+        if (!own) return '';
+        if (kind === 'ban') {
+            return 'Это ваш IP. Бан не заблокирует админку, но закроет вам доступ к залу и видео.';
+        }
+        return 'Это ваш IP. Мут не заблокирует админку, но ограничит ваш чат в зале.';
+    }
+
+    function openRestrictionModal(kind, ip) {
+        const cleanIp = String(ip || '').trim();
+        if (!cleanIp) {
+            showToast('Укажите IP-адрес', 'error');
+            return;
+        }
+        restrictionIp.value = cleanIp;
+        restrictionKind.value = kind;
+        restrictionModalTitle.textContent = kind === 'ban' ? 'Забанить IP' : 'Замутить IP';
+        restrictionTarget.textContent = `IP-адрес: ${cleanIp}`;
+        restrictionReason.value = '';
+        restrictionDuration.value = '60';
+        restrictionCustom.classList.add('hidden');
+        restrictionCustomValue.value = '2';
+        restrictionCustomUnit.value = 'hours';
+        const warning = restrictionWarningText(kind, cleanIp.toLowerCase());
+        restrictionWarning.textContent = warning;
+        restrictionWarning.classList.toggle('hidden', !warning);
+        restrictionSubmit.textContent = kind === 'ban' ? 'Забанить' : 'Замутить';
+        restrictionSubmit.className = kind === 'ban' ? 'btn btn-danger' : 'btn btn-primary';
+        restrictionSubmit.disabled = false;
+        restrictionSubmitting = false;
+        restrictionModal.classList.remove('hidden');
+        setTimeout(() => restrictionReason.focus(), 30);
+    }
+
+    function closeRestrictionModal() {
+        restrictionModal.classList.add('hidden');
+        restrictionSubmitting = false;
+        restrictionSubmit.disabled = false;
+    }
+
+    function collectRestrictionDuration() {
+        const value = restrictionDuration.value;
+        if (value === 'forever') return null;
+        let minutes;
+        if (value === 'custom') {
+            const amount = Number(restrictionCustomValue.value);
+            const unit = restrictionCustomUnit.value;
+            const multipliers = { minutes: 1, hours: 60, days: 1440 };
+            const multiplier = multipliers[unit] || 1;
+            if (!Number.isInteger(amount) || amount < 1) {
+                showToast('Свой срок: целое число больше нуля', 'error');
+                return undefined;
+            }
+            minutes = amount * multiplier;
+        } else {
+            minutes = Number(value);
+        }
+        if (!Number.isInteger(minutes) || minutes < 1 || minutes > 525600) {
+            showToast('Срок должен быть от 1 минуты до 365 дней', 'error');
+            return undefined;
+        }
+        return minutes;
+    }
+
+    async function applyRestrictionAction(action, ip) {
+        const cleanIp = String(ip || '').trim();
+        if (!cleanIp) return;
+        if (action === 'mute' || action === 'ban') {
+            openRestrictionModal(action, cleanIp);
+            return;
+        }
+        const isUnban = action === 'unban';
+        const question = isUnban
+            ? `Разбанить IP ${cleanIp}? Доступ к кинотеатру вернётся.`
+            : `Размутить IP ${cleanIp}? Зритель снова сможет писать в чат.`;
+        if (!confirm(question)) return;
+        try {
+            const endpoint = isUnban ? '/api/admin/restrictions/unban' : '/api/admin/restrictions/unmute';
+            await api(endpoint, { method: 'POST', body: { ip: cleanIp } });
+            showToast(isUnban ? 'Бан снят' : 'Мут снят', 'success');
+            refreshState();
+        } catch (err) {
+            await handleError(err, isUnban ? 'Не удалось разбанить IP' : 'Не удалось размутить IP');
+        }
+    }
+
+    function onRestrictionTableClick(e) {
+        const btn = e.target.closest('button[data-action]');
+        if (!btn) return;
+        applyRestrictionAction(btn.dataset.action, btn.dataset.ip);
+    }
+
+    usersList.addEventListener('click', onRestrictionTableClick);
+    restrictionsList.addEventListener('click', onRestrictionTableClick);
+
+    restrictionDuration.addEventListener('change', () => {
+        restrictionCustom.classList.toggle('hidden', restrictionDuration.value !== 'custom');
+    });
+    restrictionModal.addEventListener('click', (e) => {
+        if (e.target === restrictionModal) closeRestrictionModal();
+    });
+    restrictionModalClose.addEventListener('click', closeRestrictionModal);
+    restrictionCancel.addEventListener('click', closeRestrictionModal);
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !restrictionModal.classList.contains('hidden')) closeRestrictionModal();
+    });
+
+    restrictionForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (restrictionSubmitting) return;
+        const ip = restrictionIp.value.trim();
+        const kind = restrictionKind.value === 'ban' ? 'ban' : 'mute';
+        const reason = restrictionReason.value.trim();
+        if (!reason) {
+            showToast('Укажите причину ограничения', 'error');
+            restrictionReason.focus();
+            return;
+        }
+        const durationMinutes = collectRestrictionDuration();
+        if (durationMinutes === undefined) return;
+        restrictionSubmitting = true;
+        restrictionSubmit.disabled = true;
+        try {
+            await api(`/api/admin/restrictions/${kind}`, {
+                method: 'POST',
+                body: { ip, reason, durationMinutes }
+            });
+            closeRestrictionModal();
+            showToast(kind === 'ban' ? 'IP-адрес забанен' : 'IP-адрес заглушён', 'success');
+            refreshState();
+        } catch (err) {
+            await handleError(err, kind === 'ban' ? 'Не удалось забанить IP' : 'Не удалось замутить IP');
+        } finally {
+            restrictionSubmitting = false;
+            restrictionSubmit.disabled = false;
+        }
+    });
+
+    manualMuteBtn.addEventListener('click', () => openRestrictionModal('mute', manualIp.value));
+    manualBanBtn.addEventListener('click', () => openRestrictionModal('ban', manualIp.value));
+    manualIp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            openRestrictionModal('mute', manualIp.value);
+        }
+    });
+
+    // --- Медиатека ---
+    function renderMedia() {
+        mediaList.textContent = '';
+        const items = state.media || [];
+        mediaCount.textContent = `${items.length} шт.`;
+        if (!items.length) {
+            mediaList.appendChild(emptyRow(5, 'Медиатека пуста. Загрузите видеофайл или добавьте ссылку на YouTube.'));
+            return;
+        }
+        for (const item of items) {
+            const tr = document.createElement('tr');
+            tr.dataset.mediaId = String(item.id);
+
+            const tdFilm = document.createElement('td');
+            tdFilm.dataset.label = 'Фильм';
+            const filmWrap = makeEl('div', 'media-film');
+            const poster = makeEl('div', 'media-poster');
+            if (item.posterUrl) {
+                const img = document.createElement('img');
+                img.src = assetUrl(item.posterUrl);
+                img.alt = '';
+                img.loading = 'lazy';
+                poster.appendChild(img);
+            } else {
+                poster.textContent = 'ИТД';
+            }
+            const filmText = makeEl('div', 'media-film-text');
+            filmText.appendChild(makeEl('strong', '', item.title));
+            if (item.genre) filmText.appendChild(makeEl('span', 'muted small', item.genre));
+            if (item.description) {
+                const desc = makeEl('span', 'muted small media-desc', item.description);
+                desc.title = item.description;
+                filmText.appendChild(desc);
+            }
+            filmWrap.append(poster, filmText);
+            tdFilm.appendChild(filmWrap);
+
+            const tdSource = document.createElement('td');
+            tdSource.dataset.label = 'Источник';
+            tdSource.appendChild(makeEl('span', 'badge badge-source', item.sourceType === 'youtube' ? 'YouTube' : 'Файл'));
+            const sourceInfo = item.sourceType === 'youtube' ? item.sourceUrl : item.originalName;
+            if (sourceInfo) {
+                const info = makeEl('div', 'source-info muted small', sourceInfo);
+                info.title = sourceInfo;
+                tdSource.appendChild(info);
+            }
+
+            const tdParams = document.createElement('td');
+            tdParams.dataset.label = 'Параметры';
+            const paramParts = [];
+            if (item.durationSec) paramParts.push(formatDuration(item.durationSec));
+            if (item.sizeBytes) paramParts.push(formatBytes(item.sizeBytes));
+            if (item.width && item.height) paramParts.push(`${item.width}×${item.height}`);
+            tdParams.appendChild(makeEl('span', 'small', paramParts.join(' · ') || '—'));
+
+            const tdStatus = document.createElement('td');
+            tdStatus.dataset.label = 'Статус';
+            tdStatus.appendChild(makeBadge(statusLabel(item.status), item.status));
+            if (item.status === 'queued' || item.status === 'processing') {
+                const progressWrap = makeEl('div', 'media-progress');
+                const bar = makeEl('div', 'progress-bar');
+                const fill = makeEl('div', 'progress-fill');
+                fill.style.width = `${Math.max(0, Math.min(100, Number(item.progress) || 0))}%`;
+                bar.appendChild(fill);
+                progressWrap.appendChild(bar);
+                progressWrap.appendChild(makeEl('span', 'muted small', `${Number(item.progress) || 0}%`));
+                tdStatus.appendChild(progressWrap);
+            }
+            if (item.status === 'failed' && item.error) {
+                const err = makeEl('div', 'media-error small', item.error);
+                err.title = item.error;
+                tdStatus.appendChild(err);
+            }
+
+            const tdActions = document.createElement('td');
+            tdActions.dataset.label = 'Действия';
+            const actions = makeEl('div', 'row-actions');
+            if (item.status === 'ready') {
+                actions.appendChild(makeButton('В эфир', { action: 'play', id: item.id, className: 'btn btn-primary btn-small' }));
+            }
+            actions.appendChild(makeButton('Изменить', { action: 'edit', id: item.id }));
+            if (item.status === 'failed') {
+                actions.appendChild(makeButton('Повторить', { action: 'retry', id: item.id }));
+            }
+            if (item.status === 'queued' || item.status === 'processing') {
+                actions.appendChild(
+                    makeButton(item.cancelRequested ? 'Отмена…' : 'Отменить загрузку', {
+                        action: 'cancel',
+                        id: item.id,
+                        className: 'btn btn-danger btn-small',
+                        disabled: Boolean(item.cancelRequested)
+                    })
+                );
+            } else {
+                actions.appendChild(
+                    makeButton('Удалить', {
+                        action: 'delete',
+                        id: item.id,
+                        className: 'btn btn-danger btn-small'
+                    })
+                );
+            }
+            tdActions.appendChild(actions);
+
+            tr.append(tdFilm, tdSource, tdParams, tdStatus, tdActions);
+            mediaList.appendChild(tr);
+        }
+    }
+
+    mediaList.addEventListener('click', async (e) => {
+        const btn = e.target.closest('button[data-action]');
+        if (!btn) return;
+        const id = Number(btn.dataset.id);
+        const item = state.media.find((m) => m.id === id);
+        if (!item) return;
+        const action = btn.dataset.action;
+        if (action === 'play') {
+            if (state.playback && state.playback.active) {
+                if (!confirm('Сейчас идёт другой показ. Заменить его выбранным фильмом?')) return;
+            }
+            try {
+                const data = await api('/api/admin/playback/start', { method: 'POST', body: { mediaId: id } });
+                state.playback = data.playback;
+                renderPlayback();
+                renderScreenings();
+                showToast(`Фильм «${item.title}» запущен`, 'success');
+                refreshState();
+            } catch (err) {
+                await handleError(err, 'Не удалось запустить фильм');
+            }
+        } else if (action === 'edit') {
+            openEditModal(item);
+        } else if (action === 'retry') {
+            try {
+                await api(`/api/admin/media/${id}/retry`, { method: 'POST' });
+                showToast('Фильм возвращён в очередь обработки', 'success');
+                refreshState();
+            } catch (err) {
+                await handleError(err, 'Не удалось повторить обработку');
+            }
+        } else if (action === 'cancel') {
+            if (!confirm(`Отменить загрузку «${item.title}»? Временные файлы и запись будут удалены.`)) return;
+            try {
+                const result = await api(`/api/admin/media/${id}/cancel`, { method: 'POST' });
+                showToast(
+                    result.removed ? 'Загрузка отменена' : 'Отмена загрузки запрошена, останавливаем обработку…',
+                    'success'
+                );
+                refreshState();
+            } catch (err) {
+                await handleError(err, 'Не удалось отменить загрузку');
+            }
+        } else if (action === 'delete') {
+            if (!confirm(`Удалить фильм «${item.title}» и все его сеансы? Файлы будут удалены с сервера.`)) return;
+            try {
+                await api(`/api/admin/media/${id}`, { method: 'DELETE' });
+                showToast('Фильм удалён', 'success');
+                refreshState();
+            } catch (err) {
+                await handleError(err, 'Не удалось удалить фильм');
+            }
+        }
+    });
+
+    function openEditModal(item) {
+        editId.value = String(item.id);
+        editTitle.value = item.title || '';
+        editGenre.value = item.genre || '';
+        editDescription.value = item.description || '';
+        editModal.classList.remove('hidden');
+        editTitle.focus();
+    }
+
+    function closeEditModal() {
+        editModal.classList.add('hidden');
+    }
+
+    editModal.addEventListener('click', (e) => {
+        if (e.target === editModal) closeEditModal();
+    });
+    $('#edit-modal-close').addEventListener('click', closeEditModal);
+    $('#edit-cancel').addEventListener('click', closeEditModal);
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !editModal.classList.contains('hidden')) closeEditModal();
+    });
+
+    editForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const id = Number(editId.value);
+        const title = editTitle.value.trim();
+        if (!title) {
+            showToast('Введите название фильма', 'error');
+            return;
+        }
+        try {
+            await api(`/api/admin/media/${id}`, {
+                method: 'PATCH',
+                body: { title, genre: editGenre.value.trim(), description: editDescription.value.trim() }
+            });
+            closeEditModal();
+            showToast('Данные фильма сохранены', 'success');
+            refreshState();
+        } catch (err) {
+            await handleError(err, 'Не удалось сохранить изменения');
+        }
+    });
+
+    uploadCancelBtn.addEventListener('click', () => {
+        if (!activeUploadXhr && !activeUploadId && !uploadBtn.disabled) return;
+        uploadCancelled = true;
+        uploadCancelBtn.disabled = true;
+        uploadProgressText.textContent = 'Отмена загрузки…';
+        if (activeUploadXhr) {
+            try {
+                activeUploadXhr.abort();
+            } catch {
+                // ignore
+            }
+        }
+    });
+
+    uploadForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (activeUploadXhr || activeUploadId || uploadBtn.disabled) return;
+        const file = uploadFile.files && uploadFile.files[0];
+        if (!file) {
+            showToast('Выберите видеофайл', 'error');
+            return;
+        }
+        const fields = {
+            title: uploadTitle.value.trim(),
+            genre: uploadGenre.value.trim(),
+            description: uploadDescription.value.trim()
+        };
+
+        uploadCancelled = false;
+        uploadBtn.disabled = true;
+        uploadCancelBtn.disabled = false;
+        uploadProgress.classList.remove('hidden');
+        uploadBar.style.width = '0%';
+        uploadProgressText.textContent = 'Загрузка файла: 0%';
+
+        let uploadId = null;
+        try {
+            const init = await api('/api/admin/media/upload/init', {
+                method: 'POST',
+                body: { name: file.name, size: file.size, ...fields }
+            });
+            uploadId = init.uploadId;
+            activeUploadId = uploadId;
+            const chunkSize = init.chunkSize;
+            let uploaded = 0;
+            for (let index = 0; index < init.totalChunks; index += 1) {
+                if (uploadCancelled) throw new UploadCancelledError();
+                const start = index * chunkSize;
+                const end = Math.min(file.size, start + chunkSize);
+                const blob = file.slice(start, end);
+                let attempt = 0;
+                while (true) {
+                    if (uploadCancelled) throw new UploadCancelledError();
+                    try {
+                        await sendUploadChunk(uploadId, index, blob, (loaded) => {
+                            if (uploadCancelled) return;
+                            const percent = Math.min(100, Math.round(((uploaded + loaded) / file.size) * 100));
+                            uploadBar.style.width = `${percent}%`;
+                            uploadProgressText.textContent = `Загрузка файла: ${percent}%`;
+                        });
+                        break;
+                    } catch (err) {
+                        if (err && err.cancelled) throw err;
+                        attempt += 1;
+                        if (attempt >= 3 || uploadCancelled) throw err;
+                        uploadProgressText.textContent = `Сбой загрузки части ${index + 1}. Повторная попытка ${attempt} из 2…`;
+                        await delay(1000 * attempt);
+                    }
+                }
+                uploaded = end;
+                const percent = Math.min(100, Math.round((uploaded / file.size) * 100));
+                uploadBar.style.width = `${percent}%`;
+                uploadProgressText.textContent = `Загрузка файла: ${percent}%`;
+            }
+            if (uploadCancelled) throw new UploadCancelledError();
+            uploadCancelBtn.disabled = true;
+            uploadProgressText.textContent = 'Файл загружен. Сервер ставит видео в очередь обработки…';
+            await api(`/api/admin/media/upload/${uploadId}/complete`, { method: 'POST' });
+            activeUploadId = null;
+            uploadForm.reset();
+            uploadProgress.classList.add('hidden');
+            uploadBtn.disabled = false;
+            uploadCancelBtn.disabled = false;
+            uploadCancelled = false;
+            showToast('Видео загружено и добавлено в очередь обработки', 'success');
+            refreshState();
+        } catch (err) {
+            if (uploadId) {
+                try {
+                    await api(`/api/admin/media/upload/${uploadId}`, { method: 'DELETE' });
+                } catch {
+                    // ignore cleanup errors
+                }
+            }
+            activeUploadId = null;
+            uploadBtn.disabled = false;
+            uploadCancelBtn.disabled = false;
+            uploadProgress.classList.add('hidden');
+            uploadBar.style.width = '0%';
+            uploadCancelled = false;
+            if (err && err.cancelled) {
+                uploadProgressText.textContent = 'Загрузка файла отменена';
+                showToast('Загрузка файла отменена', 'info');
+            } else {
+                const message = (err && err.message) || 'Не удалось загрузить файл';
+                uploadProgressText.textContent = message;
+                await handleError(err, 'Не удалось загрузить файл');
+            }
+        }
+    });
+
+    youtubeForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const url = ytUrl.value.trim();
+        if (!url) {
+            showToast('Вставьте ссылку на ролик YouTube', 'error');
+            return;
+        }
+        youtubeBtn.disabled = true;
+        try {
+            await api('/api/admin/media/youtube', {
+                method: 'POST',
+                body: {
+                    url,
+                    title: ytTitle.value.trim(),
+                    genre: ytGenre.value.trim(),
+                    description: ytDescription.value.trim()
+                }
+            });
+            youtubeForm.reset();
+            showToast('Ролик добавлен в очередь: сервер скачает и обработает его', 'success');
+            refreshState();
+        } catch (err) {
+            await handleError(err, 'Не удалось добавить ролик');
+        } finally {
+            youtubeBtn.disabled = false;
+        }
+    });
+
+    // --- Расписание ---
+    function fillScreeningMediaOptions() {
+        const ready = state.media.filter((m) => m.status === 'ready');
+        const editIdValue = screeningId.value ? Number(screeningId.value) : null;
+        if (editIdValue) {
+            const editing = state.screenings.find((s) => s.id === editIdValue);
+            if (editing && !ready.some((m) => m.id === editing.mediaId)) {
+                const media = state.media.find((m) => m.id === editing.mediaId);
+                if (media) ready.push(media);
+            }
+        }
+        fillMediaSelect(screeningMedia, ready, 'Нет готовых фильмов');
+    }
+
+    function renderScreenings() {
+        const tz = state.settings.timezone;
+        screeningTzHint.textContent = `Время указывается по часовому поясу: ${tz}`;
+        fillScreeningMediaOptions();
+
+        screeningsList.textContent = '';
+        const items = state.screenings || [];
+        if (!items.length) {
+            screeningsList.appendChild(emptyRow(5, 'Сеансов пока нет. Добавьте первый сеанс в форме выше.'));
+            return;
+        }
+        for (const item of items) {
+            const tr = document.createElement('tr');
+            const tdDate = document.createElement('td');
+            tdDate.dataset.label = 'Дата и время';
+            tdDate.appendChild(makeEl('strong', '', formatDateTime(item.startsAt, tz, { year: 'numeric' })));
+            const tdTitle = document.createElement('td');
+            tdTitle.dataset.label = 'Фильм';
+            tdTitle.appendChild(makeEl('div', '', item.title));
+            if (item.title !== item.mediaTitle) tdTitle.appendChild(makeEl('div', 'muted small', item.mediaTitle));
+            if (item.genre) tdTitle.appendChild(makeEl('div', 'muted small', item.genre));
+            const tdAuto = document.createElement('td');
+            tdAuto.dataset.label = 'Автостарт';
+            tdAuto.appendChild(makeEl('span', 'small', item.autoStart ? 'Да' : 'Нет'));
+            const tdStatus = document.createElement('td');
+            tdStatus.dataset.label = 'Статус';
+            tdStatus.appendChild(makeBadge(statusLabel(item.status), item.status));
+            if (item.hiddenFromPublic) {
+                const hiddenBadge = makeBadge('Скрыт из афиши', 'hidden');
+                hiddenBadge.classList.add('status-extra-badge');
+                tdStatus.appendChild(hiddenBadge);
+            }
+            const tdActions = document.createElement('td');
+            tdActions.dataset.label = 'Действия';
+            const actions = makeEl('div', 'row-actions');
+
+            if (['scheduled', 'missed'].includes(item.status)) {
+                actions.appendChild(makeButton('Запустить', { action: 'start', id: item.id, className: 'btn btn-primary btn-small' }));
+                actions.appendChild(makeButton('Отменить', { action: 'cancel', id: item.id }));
+            }
+            if (['scheduled', 'missed', 'cancelled'].includes(item.status)) {
+                actions.appendChild(makeButton('Изменить', { action: 'edit', id: item.id }));
+                actions.appendChild(makeButton('Удалить', { action: 'delete', id: item.id, className: 'btn btn-danger btn-small' }));
+            }
+            if (item.status === 'completed') {
+                if (item.hiddenFromPublic) {
+                    actions.appendChild(makeButton('Вернуть в афишу', { action: 'show', id: item.id }));
+                } else {
+                    actions.appendChild(makeButton('Убрать из афиши', { action: 'hide', id: item.id }));
+                }
+            }
+            if (!actions.children.length) {
+                actions.appendChild(makeEl('span', 'muted small', item.status === 'playing' ? 'Идёт в эфире' : '—'));
+            }
+            tdActions.appendChild(actions);
+            tr.append(tdDate, tdTitle, tdAuto, tdStatus, tdActions);
+            screeningsList.appendChild(tr);
+        }
+    }
+
+    screeningsList.addEventListener('click', async (e) => {
+        const btn = e.target.closest('button[data-action]');
+        if (!btn) return;
+        const id = Number(btn.dataset.id);
+        const item = state.screenings.find((s) => s.id === id);
+        if (!item) return;
+        const action = btn.dataset.action;
+        if (action === 'start') {
+            if (state.playback && state.playback.active && state.playback.screeningId !== id) {
+                if (!confirm('Сейчас идёт другой показ. Заменить его этим сеансом?')) return;
+            }
+            try {
+                const data = await api(`/api/admin/screenings/${id}/start`, { method: 'POST' });
+                state.playback = data.playback;
+                if (data.item) {
+                    const idx = state.screenings.findIndex((s) => s.id === id);
+                    if (idx >= 0) state.screenings[idx] = data.item;
+                }
+                renderPlayback();
+                renderScreenings();
+                showToast('Сеанс запущен', 'success');
+                switchTab('live');
+            } catch (err) {
+                await handleError(err, 'Не удалось запустить сеанс');
+            }
+        } else if (action === 'edit') {
+            startScreeningEdit(item);
+        } else if (action === 'hide' || action === 'show') {
+            const hide = action === 'hide';
+            if (!confirm(hide ? 'Убрать завершённый сеанс из афиши? Он останется в истории админки.' : 'Вернуть сеанс в афишу?')) return;
+            try {
+                await api(`/api/admin/screenings/${id}/visibility`, { method: 'PATCH', body: { hidden: hide } });
+                showToast(hide ? 'Сеанс убран из афиши' : 'Сеанс возвращён в афишу', 'success');
+                refreshState();
+            } catch (err) {
+                await handleError(err, hide ? 'Не удалось убрать сеанс из афиши' : 'Не удалось вернуть сеанс в афишу');
+            }
+        } else if (action === 'cancel') {
+            if (!confirm('Отменить сеанс? Он останется в списке со статусом «Отменён».')) return;
+            try {
+                await api(`/api/admin/screenings/${id}`, { method: 'PATCH', body: { status: 'cancelled' } });
+                showToast('Сеанс отменён', 'success');
+                refreshState();
+            } catch (err) {
+                await handleError(err, 'Не удалось отменить сеанс');
+            }
+        } else if (action === 'delete') {
+            if (!confirm('Удалить сеанс из расписания?')) return;
+            try {
+                await api(`/api/admin/screenings/${id}`, { method: 'DELETE' });
+                if (Number(screeningId.value) === id) resetScreeningForm();
+                showToast('Сеанс удалён', 'success');
+                refreshState();
+            } catch (err) {
+                await handleError(err, 'Не удалось удалить сеанс');
+            }
+        }
+    });
+
+    function resetScreeningForm() {
+        screeningId.value = '';
+        screeningFormTitle.textContent = 'Новый сеанс';
+        screeningSubmit.textContent = 'Добавить в афишу';
+        screeningCancelEdit.classList.add('hidden');
+        screeningForm.reset();
+        screeningAuto.checked = true;
+        if (state) fillScreeningMediaOptions();
+    }
+
+    function startScreeningEdit(item) {
+        screeningId.value = String(item.id);
+        screeningFormTitle.textContent = 'Редактировать сеанс';
+        screeningSubmit.textContent = 'Сохранить изменения';
+        screeningCancelEdit.classList.remove('hidden');
+        fillScreeningMediaOptions();
+        screeningMedia.value = String(item.mediaId);
+        screeningStarts.value = toLocalInput(item.startsAt, state.settings.timezone);
+        screeningTitleOverride.value = item.titleOverride || '';
+        screeningGenreOverride.value = item.genreOverride || '';
+        screeningAuto.checked = Boolean(item.autoStart);
+        screeningForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        screeningStarts.focus();
+    }
+
+    screeningCancelEdit.addEventListener('click', resetScreeningForm);
+
+    screeningForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const editIdValue = screeningId.value ? Number(screeningId.value) : null;
+        const mediaId = Number(screeningMedia.value);
+        const startsAtLocal = screeningStarts.value;
+        if (!mediaId) {
+            showToast('Выберите готовый фильм', 'error');
+            return;
+        }
+        if (!startsAtLocal) {
+            showToast('Укажите дату и время сеанса', 'error');
+            return;
+        }
+        const body = {
+            mediaId,
+            startsAtLocal,
+            autoStart: screeningAuto.checked,
+            titleOverride: screeningTitleOverride.value.trim(),
+            genreOverride: screeningGenreOverride.value.trim()
+        };
+        try {
+            if (editIdValue) {
+                await api(`/api/admin/screenings/${editIdValue}`, { method: 'PATCH', body });
+                showToast('Сеанс обновлён', 'success');
+            } else {
+                await api('/api/admin/screenings', { method: 'POST', body });
+                showToast('Сеанс добавлен в афишу', 'success');
+            }
+            resetScreeningForm();
+            refreshState();
+        } catch (err) {
+            await handleError(err, 'Не удалось сохранить сеанс');
+        }
+    });
+
+    // --- Чат ---
+    function fillChatSettingsForm() {
+        const s = state.settings;
+        chatEnabled.checked = Boolean(s.chatEnabled);
+        chatSlow.value = String(s.chatSlowModeSec || 0);
+        chatBanned.value = (s.bannedWords || []).join(', ');
+    }
+
+    function fillSettingsForms() {
+        const s = state.settings;
+        siteTitleInput.value = s.siteTitle;
+        hallNameInput.value = s.hallName;
+        if (!timezonePopulated) {
+            timezonePopulated = true;
+            let zones = [];
+            try {
+                zones = Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : [];
+            } catch {
+                zones = [];
+            }
+            if (!zones.length) {
+                zones = ['Europe/Moscow', 'Europe/Kaliningrad', 'Asia/Yekaterinburg', 'Asia/Novosibirsk', 'Asia/Krasnoyarsk', 'Asia/Irkutsk', 'Asia/Vladivostok', 'UTC'];
+            }
+            if (!zones.includes(s.timezone)) zones.push(s.timezone);
+            timezoneSelect.textContent = '';
+            for (const zone of zones) {
+                const option = document.createElement('option');
+                option.value = zone;
+                option.textContent = zone;
+                timezoneSelect.appendChild(option);
+            }
+        }
+        timezoneSelect.value = s.timezone;
+        autoGraceInput.value = String(s.autoStartGraceMin);
+        fillChatSettingsForm();
+    }
+
+    chatSettingsForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const slow = Number(chatSlow.value);
+        if (!Number.isInteger(slow) || slow < 0 || slow > 300) {
+            showToast('Медленный режим: целое число от 0 до 300 секунд', 'error');
+            return;
+        }
+        try {
+            const data = await api('/api/admin/settings', {
+                method: 'PATCH',
+                body: {
+                    chatEnabled: chatEnabled.checked,
+                    chatSlowModeSec: slow,
+                    bannedWords: chatBanned.value
+                }
+            });
+            state.settings = data.settings;
+            fillChatSettingsForm();
+            showToast('Настройки чата сохранены', 'success');
+            refreshState();
+        } catch (err) {
+            await handleError(err, 'Не удалось сохранить настройки чата');
+        }
+    });
+
+    function renderChatModeration() {
+        chatModerationList.textContent = '';
+        const messages = state.chatMessages || [];
+        if (!messages.length) {
+            chatModerationList.appendChild(makeEl('div', 'empty-state empty-state-small', 'В чате пока нет сообщений'));
+            return;
+        }
+        for (const msg of messages) {
+            const row = makeEl('div', 'moderation-row');
+            const meta = makeEl('div', 'moderation-meta');
+            meta.appendChild(makeEl('strong', '', msg.nickname));
+            meta.appendChild(makeEl('span', 'muted small', formatDateTime(msg.createdAt, state.settings.timezone)));
+            const text = makeEl('div', 'moderation-text', msg.text);
+            const del = makeButton('Удалить', { action: 'delete', id: msg.id, className: 'btn btn-danger btn-small' });
+            row.append(meta, text, del);
+            chatModerationList.appendChild(row);
+        }
+    }
+
+    chatModerationList.addEventListener('click', async (e) => {
+        const btn = e.target.closest('button[data-action="delete"]');
+        if (!btn) return;
+        const id = Number(btn.dataset.id);
+        if (!confirm('Удалить это сообщение из чата?')) return;
+        try {
+            await api(`/api/admin/chat/messages/${id}`, { method: 'DELETE' });
+            showToast('Сообщение удалено', 'success');
+            refreshState();
+        } catch (err) {
+            await handleError(err, 'Не удалось удалить сообщение');
+        }
+    });
+
+    chatClearBtn.addEventListener('click', async () => {
+        if (!confirm('Очистить всю историю чата? Сообщения исчезнут у всех зрителей.')) return;
+        try {
+            await api('/api/admin/chat/clear', { method: 'POST' });
+            showToast('История чата очищена', 'success');
+            refreshState();
+        } catch (err) {
+            await handleError(err, 'Не удалось очистить чат');
+        }
+    });
+
+    // --- Настройки ---
+    settingsForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const grace = Number(autoGraceInput.value);
+        if (!Number.isInteger(grace) || grace < 0 || grace > 240) {
+            showToast('Льготный период: целое число от 0 до 240 минут', 'error');
+            return;
+        }
+        try {
+            const data = await api('/api/admin/settings', {
+                method: 'PATCH',
+                body: {
+                    siteTitle: siteTitleInput.value.trim(),
+                    hallName: hallNameInput.value.trim(),
+                    timezone: timezoneSelect.value,
+                    autoStartGraceMin: grace
+                }
+            });
+            state.settings = data.settings;
+            fillSettingsForms();
+            showToast('Настройки сохранены', 'success');
+            refreshState();
+        } catch (err) {
+            await handleError(err, 'Не удалось сохранить настройки');
+        }
+    });
+
+    passwordForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const cur = currentPassword.value;
+        const next = newPassword.value;
+        const confirmValue = confirmPassword.value;
+        if (!cur || !next) {
+            showToast('Заполните все поля пароля', 'error');
+            return;
+        }
+        if (next.length < 10) {
+            showToast('Новый пароль должен быть не короче 10 символов', 'error');
+            return;
+        }
+        if (next !== confirmValue) {
+            showToast('Новые пароли не совпадают', 'error');
+            return;
+        }
+        try {
+            await api('/api/admin/password', { method: 'POST', body: { currentPassword: cur, newPassword: next } });
+            passwordForm.reset();
+            showToast('Пароль изменён. Остальные сессии завершены.', 'success');
+        } catch (err) {
+            await handleError(err, 'Не удалось изменить пароль');
+        }
+    });
+
+    // --- Резервное обновление статусов обработки ---
+    setInterval(() => {
+        if (!authenticated || !state) return;
+        const busy = (state.media || []).some((m) => m.status === 'queued' || m.status === 'processing');
+        if (busy) scheduleRefresh(0);
+    }, 5000);
+
+    // --- Старт ---
+    (async function init() {
+        initSocket();
+        try {
+            await api('/api/admin/me');
+            onAuthenticated();
+        } catch {
+            showLogin();
+        }
+    })();
+})();

@@ -1,0 +1,319 @@
+const fs = require('fs');
+const path = require('path');
+
+const ALLOWED_EXTENSIONS = new Set([
+    '.mp4', '.m4v', '.mov', '.mkv', '.webm', '.avi', '.ts', '.mpg', '.mpeg', '.wmv', '.flv', '.ogv', '.3gp'
+]);
+
+function extractExtension(name) {
+    const ext = path.extname(String(name || '')).toLowerCase();
+    return ALLOWED_EXTENSIONS.has(ext) ? ext : '';
+}
+
+function safeOriginalName(name) {
+    const base = path.basename(String(name || 'video')).replace(/[\u0000-\u001f\u007f]/g, '').trim();
+    return (base || 'video').slice(0, 200);
+}
+
+function titleFromFilename(name) {
+    const base = path.basename(String(name || ''), path.extname(String(name || '')));
+    return (base || 'Без названия').replace(/[_]+/g, ' ').trim().slice(0, 120) || 'Без названия';
+}
+
+function moveFile(source, target) {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    try {
+        fs.renameSync(source, target);
+    } catch (err) {
+        if (err && (err.code === 'EXDEV' || err.code === 'EPERM' || err.code === 'EEXIST')) {
+            fs.copyFileSync(source, target);
+            fs.unlinkSync(source);
+        } else {
+            throw err;
+        }
+    }
+}
+
+function freeDiskBytes(dir) {
+    try {
+        const stat = fs.statfsSync(dir);
+        return Number(stat.bavail) * Number(stat.bsize);
+    } catch {
+        return Infinity;
+    }
+}
+
+function relToData(config, absolutePath) {
+    return path.relative(config.dataDir, absolutePath).split(path.sep).join('/');
+}
+
+function absFromData(config, relativePath) {
+    const resolved = path.resolve(config.dataDir, relativePath);
+    const root = path.resolve(config.dataDir) + path.sep;
+    if (!resolved.startsWith(root)) throw new Error('Недопустимый путь к файлу');
+    return resolved;
+}
+
+function createMediaService({ db, config, HttpError }) {
+    const minReserve = () => config.minFreeDiskMb * 1024 * 1024;
+    const mediaBase = String(config.selfOrigin || '').replace(/\/+$/, '');
+
+    function assertDiskSpace(requiredBytes = 0) {
+        const available = freeDiskBytes(config.dataDir);
+        if (available < minReserve() + requiredBytes) {
+            throw new HttpError(507, 'NO_DISK_SPACE', 'Недостаточно свободного места на сервере для обработки видео');
+        }
+    }
+
+    function serialize(row) {
+        if (!row) return null;
+        const version = row.updated_at || 0;
+        const ready = row.status === 'ready';
+        return {
+            id: row.id,
+            title: row.title,
+            description: row.description,
+            genre: row.genre,
+            sourceType: row.source_type,
+            sourceUrl: row.source_url || null,
+            originalName: row.original_name || null,
+            status: row.status,
+            progress: row.progress,
+            error: row.error || null,
+            cancelRequested: Boolean(row.cancel_requested),
+            durationSec: row.duration_sec,
+            width: row.width,
+            height: row.height,
+            sizeBytes: row.size_bytes,
+            createdAt: row.created_at,
+            updatedAt: row.updated_at,
+            playbackUrl: ready ? `${mediaBase}/media/${row.id}/playback.mp4?v=${version}` : null,
+            posterUrl: row.poster_file ? `${mediaBase}/media/${row.id}/poster.jpg?v=${version}` : null
+        };
+    }
+
+    function listMedia() {
+        return db.prepare('SELECT * FROM media ORDER BY id DESC').all().map(serialize);
+    }
+
+    function getMediaRow(id) {
+        return db.prepare('SELECT * FROM media WHERE id = ?').get(Number(id)) || null;
+    }
+
+    function getMedia(id) {
+        return serialize(getMediaRow(id));
+    }
+
+    function createUploaded({ filePath, originalName, extension, fields, sizeBytes }) {
+        const ext = extractExtension(`x${extension || path.extname(originalName || '')}`);
+        if (!ext) {
+            throw new HttpError(400, 'BAD_FILE_TYPE', 'Недопустимый формат видеофайла');
+        }
+        assertDiskSpace(sizeBytes);
+        const safeName = safeOriginalName(originalName);
+        const title = (fields.title && fields.title.trim()) || titleFromFilename(safeName);
+        const now = Date.now();
+        const info = db
+            .prepare(
+                `INSERT INTO media
+                    (title, title_auto, description, genre, source_type, source_url, original_name,
+                     status, progress, size_bytes, created_at, updated_at)
+                 VALUES (?, 0, ?, ?, 'upload', NULL, ?, 'queued', 0, ?, ?, ?)`
+            )
+            .run(
+                title.slice(0, 120),
+                (fields.description || '').trim(),
+                (fields.genre || '').trim(),
+                safeName,
+                sizeBytes,
+                now,
+                now
+            );
+        const id = Number(info.lastInsertRowid);
+        const workDir = path.join(config.workDir, String(id));
+        const target = path.join(workDir, `source${ext}`);
+        try {
+            fs.mkdirSync(workDir, { recursive: true });
+            moveFile(filePath, target);
+            db.prepare('UPDATE media SET source_path = ?, updated_at = ? WHERE id = ?').run(
+                relToData(config, target),
+                now,
+                id
+            );
+        } catch (err) {
+            try {
+                db.prepare('DELETE FROM media WHERE id = ?').run(id);
+            } catch {
+                // ignore cleanup errors
+            }
+            try {
+                fs.rmSync(workDir, { recursive: true, force: true });
+            } catch {
+                // ignore
+            }
+            throw err;
+        }
+        return serialize(getMediaRow(id));
+    }
+
+    function createYoutube({ url, title, genre, description }) {
+        const now = Date.now();
+        const hasTitle = Boolean(title && title.trim());
+        const finalTitle = hasTitle ? title.trim().slice(0, 120) : 'Видео с YouTube';
+        const info = db
+            .prepare(
+                `INSERT INTO media
+                    (title, title_auto, description, genre, source_type, source_url, original_name,
+                     status, progress, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, 'youtube', ?, NULL, 'queued', 0, ?, ?)`
+            )
+            .run(
+                finalTitle,
+                hasTitle ? 0 : 1,
+                (description || '').trim(),
+                (genre || '').trim(),
+                url,
+                now,
+                now
+            );
+        return serialize(getMediaRow(Number(info.lastInsertRowid)));
+    }
+
+    function updateMedia(id, patch) {
+        const row = getMediaRow(id);
+        if (!row) throw new HttpError(404, 'MEDIA_NOT_FOUND', 'Фильм не найден');
+        const fields = [];
+        const values = [];
+        for (const key of ['title', 'genre', 'description']) {
+            if (patch[key] !== undefined) {
+                fields.push(`${key} = ?`);
+                values.push(patch[key]);
+                if (key === 'title') fields.push('title_auto = 0');
+            }
+        }
+        if (!fields.length) return serialize(row);
+        fields.push('updated_at = ?');
+        values.push(Date.now(), row.id);
+        db.prepare(`UPDATE media SET ${fields.join(', ')} WHERE id = ?`).run(...values);
+        return serialize(getMediaRow(row.id));
+    }
+
+    function retryMedia(id) {
+        const row = getMediaRow(id);
+        if (!row) throw new HttpError(404, 'MEDIA_NOT_FOUND', 'Фильм не найден');
+        if (row.status !== 'failed') {
+            throw new HttpError(409, 'MEDIA_NOT_FAILED', 'Повторить можно только обработку фильма с ошибкой');
+        }
+        if (row.source_type === 'upload') {
+            let exists = false;
+            if (row.source_path) {
+                try {
+                    exists = fs.existsSync(absFromData(config, row.source_path));
+                } catch {
+                    exists = false;
+                }
+            }
+            if (!exists) {
+                throw new HttpError(
+                    409,
+                    'SOURCE_MISSING',
+                    'Исходный файл загрузки удалён. Загрузите файл заново.'
+                );
+            }
+        }
+        db.prepare(
+            "UPDATE media SET status = 'queued', progress = 0, error = NULL, cancel_requested = 0, updated_at = ? WHERE id = ?"
+        ).run(Date.now(), row.id);
+        return serialize(getMediaRow(row.id));
+    }
+
+    function cleanupMediaDirs(id) {
+        for (const dir of [path.join(config.mediaDir, String(id)), path.join(config.workDir, String(id))]) {
+            try {
+                fs.rmSync(dir, { recursive: true, force: true });
+            } catch {
+                // ignore
+            }
+        }
+    }
+
+    function cancelMedia(id) {
+        const tx = db.transaction(() => {
+            const row = getMediaRow(id);
+            if (!row) throw new HttpError(404, 'MEDIA_NOT_FOUND', 'Фильм не найден');
+            if (row.status === 'queued') {
+                db.prepare('DELETE FROM screenings WHERE media_id = ?').run(row.id);
+                db.prepare('DELETE FROM media WHERE id = ?').run(row.id);
+                return { removed: true, cancelling: false, id: row.id };
+            }
+            if (row.status === 'processing') {
+                db.prepare('UPDATE media SET cancel_requested = 1, updated_at = ? WHERE id = ?').run(Date.now(), row.id);
+                return { removed: false, cancelling: true, id: row.id };
+            }
+            throw new HttpError(409, 'MEDIA_NOT_CANCELLABLE', 'Эту загрузку уже нельзя отменить');
+        });
+        const result = tx.immediate();
+        if (result.removed) cleanupMediaDirs(result.id);
+        return { removed: result.removed, cancelling: result.cancelling };
+    }
+
+    function deleteMedia(id) {
+        const row = getMediaRow(id);
+        if (!row) throw new HttpError(404, 'MEDIA_NOT_FOUND', 'Фильм не найден');
+        const active = db.prepare('SELECT 1 AS x FROM playback WHERE media_id = ?').get(row.id);
+        if (active) throw new HttpError(409, 'MEDIA_ACTIVE', 'Нельзя удалить фильм, который сейчас в показе');
+        if (row.status === 'processing' || row.status === 'queued') {
+            throw new HttpError(409, 'MEDIA_BUSY', 'Дождитесь завершения обработки фильма перед удалением');
+        }
+        const tx = db.transaction(() => {
+            db.prepare('DELETE FROM screenings WHERE media_id = ?').run(row.id);
+            db.prepare('DELETE FROM media WHERE id = ?').run(row.id);
+        });
+        tx();
+        cleanupMediaDirs(row.id);
+        return true;
+    }
+
+    function getPlaybackMedia(mediaId) {
+        const row = getMediaRow(mediaId);
+        if (!row) return null;
+        return {
+            id: row.id,
+            title: row.title,
+            description: row.description,
+            genre: row.genre,
+            durationSec: row.duration_sec,
+            posterUrl: row.poster_file ? `${mediaBase}/media/${row.id}/poster.jpg?v=${row.updated_at}` : null,
+            streamUrl: `${mediaBase}/media/${row.id}/playback.mp4?v=${row.updated_at}`
+        };
+    }
+
+    return {
+        serialize,
+        listMedia,
+        getMediaRow,
+        getMedia,
+        createUploaded,
+        createYoutube,
+        updateMedia,
+        retryMedia,
+        cancelMedia,
+        cleanupMediaDirs,
+        deleteMedia,
+        getPlaybackMedia,
+        assertDiskSpace,
+        freeDiskBytes
+    };
+}
+
+module.exports = {
+    ALLOWED_EXTENSIONS,
+    extractExtension,
+    safeOriginalName,
+    titleFromFilename,
+    moveFile,
+    freeDiskBytes,
+    relToData,
+    absFromData,
+    createMediaService
+};

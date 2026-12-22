@@ -1,0 +1,266 @@
+(function () {
+    'use strict';
+
+    const {
+        $,
+        api,
+        assetUrl,
+        socketIo,
+        formatDateKey,
+        formatDateLabel,
+        formatTime,
+        formatDuration,
+        formatRestrictionUntil,
+        banDetailsFromError,
+        statusLabel
+    } = window.ITD;
+
+    const list = $('#schedule-list');
+    const siteTitle = $('#site-title');
+    const subtitle = $('#schedule-subtitle');
+    const banOverlay = $('#ban-overlay');
+    const banReason = $('#ban-reason');
+    const banUntil = $('#ban-until');
+    const banRefreshBtn = $('#ban-refresh-btn');
+    let settings = { siteTitle: 'ИТД Cinema', hallName: 'Большой зал', timezone: 'Europe/Moscow' };
+    let scheduleItems = [];
+    let loading = false;
+
+    function showBan(details) {
+        if (!details) return;
+        banReason.textContent = details.reason ? `Причина: ${details.reason}` : 'Причина не указана.';
+        banUntil.textContent = `Ограничение действует ${formatRestrictionUntil(details.expiresAt, settings.timezone)}.`;
+        banOverlay.classList.remove('hidden');
+    }
+
+    function hideBan() {
+        banOverlay.classList.add('hidden');
+    }
+
+    function makeCard(item, { compact = false } = {}) {
+        const card = document.createElement('article');
+        card.className = `movie-card${item.status === 'playing' ? ' movie-card-live' : ''}${compact ? ' movie-card-compact' : ''}`;
+
+        const posterWrap = document.createElement('div');
+        posterWrap.className = 'movie-poster';
+        if (item.posterUrl) {
+            const img = document.createElement('img');
+            img.src = assetUrl(item.posterUrl);
+            img.alt = `Постер: ${item.title}`;
+            img.loading = 'lazy';
+            posterWrap.appendChild(img);
+        } else {
+            const placeholder = document.createElement('div');
+            placeholder.className = 'poster-placeholder';
+            placeholder.textContent = 'ИТД';
+            posterWrap.appendChild(placeholder);
+        }
+        card.appendChild(posterWrap);
+
+        const body = document.createElement('div');
+        body.className = 'movie-card-body';
+
+        const top = document.createElement('div');
+        top.className = 'movie-card-top';
+        const badge = document.createElement('span');
+        badge.className = `badge badge-${item.status}`;
+        badge.textContent = statusLabel(item.status);
+        top.appendChild(badge);
+        body.appendChild(top);
+
+        const title = document.createElement('h3');
+        title.textContent = item.title;
+        body.appendChild(title);
+
+        if (item.genre) {
+            const genre = document.createElement('p');
+            genre.className = 'movie-genre';
+            genre.textContent = item.genre;
+            body.appendChild(genre);
+        }
+
+        const meta = document.createElement('div');
+        meta.className = 'movie-meta';
+        const time = document.createElement('span');
+        time.className = 'movie-time';
+        time.textContent = formatTime(item.startsAt, settings.timezone);
+        meta.appendChild(time);
+        const date = document.createElement('span');
+        date.textContent = formatDateLabel(item.startsAt, settings.timezone);
+        meta.appendChild(date);
+        if (item.durationSec) {
+            const duration = document.createElement('span');
+            duration.textContent = formatDuration(item.durationSec);
+            meta.appendChild(duration);
+        }
+        body.appendChild(meta);
+
+        if (item.status === 'playing') {
+            const link = document.createElement('a');
+            link.href = '/';
+            link.className = 'btn btn-primary btn-small';
+            link.textContent = 'Смотреть в зале';
+            body.appendChild(link);
+        }
+
+        card.appendChild(body);
+        return card;
+    }
+
+    function render() {
+        list.textContent = '';
+        const timezone = settings.timezone;
+        const now = Date.now();
+        const live = scheduleItems.filter((i) => i.status === 'playing');
+        const upcoming = scheduleItems.filter((i) => i.status === 'scheduled');
+        const past = scheduleItems
+            .filter((i) => i.status === 'completed' && !i.hiddenFromPublic && now - i.startsAt < 24 * 60 * 60 * 1000)
+            .sort((a, b) => b.startsAt - a.startsAt);
+
+        if (!live.length && !upcoming.length && !past.length) {
+            const empty = document.createElement('div');
+            empty.className = 'empty-state';
+            empty.textContent = 'Сеансов пока нет. Администратор скоро добавит расписание.';
+            list.appendChild(empty);
+            return;
+        }
+
+        if (live.length) {
+            const section = document.createElement('section');
+            section.className = 'schedule-section';
+            const heading = document.createElement('h3');
+            heading.className = 'schedule-section-title';
+            heading.textContent = 'Сейчас в зале';
+            section.appendChild(heading);
+            const grid = document.createElement('div');
+            grid.className = 'schedule-grid';
+            live.forEach((item) => grid.appendChild(makeCard(item)));
+            section.appendChild(grid);
+            list.appendChild(section);
+        }
+
+        if (upcoming.length) {
+            const groups = new Map();
+            for (const item of upcoming) {
+                const key = formatDateKey(item.startsAt, timezone);
+                if (!groups.has(key)) groups.set(key, []);
+                groups.get(key).push(item);
+            }
+            const sortedKeys = Array.from(groups.keys()).sort();
+            const section = document.createElement('section');
+            section.className = 'schedule-section';
+            const heading = document.createElement('h3');
+            heading.className = 'schedule-section-title';
+            heading.textContent = 'Ближайшие сеансы';
+            section.appendChild(heading);
+            for (const key of sortedKeys) {
+                const items = groups.get(key).sort((a, b) => a.startsAt - b.startsAt);
+                const day = document.createElement('div');
+                day.className = 'schedule-day';
+                const dayTitle = document.createElement('h4');
+                dayTitle.className = 'schedule-day-title';
+                dayTitle.textContent = formatDateLabel(items[0].startsAt, timezone);
+                day.appendChild(dayTitle);
+                const grid = document.createElement('div');
+                grid.className = 'schedule-grid';
+                items.forEach((item) => grid.appendChild(makeCard(item)));
+                day.appendChild(grid);
+                section.appendChild(day);
+            }
+            list.appendChild(section);
+        }
+
+        if (past.length) {
+            const section = document.createElement('section');
+            section.className = 'schedule-section schedule-section-past';
+            const heading = document.createElement('h3');
+            heading.className = 'schedule-section-title';
+            heading.textContent = 'Завершённые за сутки';
+            section.appendChild(heading);
+            const grid = document.createElement('div');
+            grid.className = 'schedule-grid schedule-grid-compact';
+            past.slice(0, 8).forEach((item) => grid.appendChild(makeCard(item, { compact: true })));
+            section.appendChild(grid);
+            list.appendChild(section);
+        }
+    }
+
+    async function load() {
+        if (loading) return;
+        loading = true;
+        try {
+            const data = await api('/api/public/schedule');
+            scheduleItems = data.items || [];
+            if (data.timezone) settings.timezone = data.timezone;
+            hideBan();
+            render();
+        } catch (err) {
+            const ban = banDetailsFromError(err);
+            if (ban) {
+                showBan(ban);
+            } else {
+                list.textContent = '';
+                const empty = document.createElement('div');
+                empty.className = 'empty-state';
+                empty.textContent = 'Не удалось загрузить афишу. Попробуйте обновить страницу.';
+                list.appendChild(empty);
+            }
+        } finally {
+            loading = false;
+        }
+    }
+
+    const socket = socketIo();
+    socket.on('schedule:changed', load);
+    socket.on('settings:updated', (next) => {
+        settings = { ...settings, ...(next || {}) };
+        applySettings();
+        render();
+    });
+    socket.on('restriction:updated', (state) => {
+        if (!state) return;
+        if (state.banned) {
+            showBan({ reason: state.banned.reason, expiresAt: state.banned.expiresAt });
+        } else if (!banOverlay.classList.contains('hidden')) {
+            hideBan();
+            load();
+        }
+    });
+    socket.on('connect_error', (err) => {
+        const data = err && err.data;
+        if (data && data.code === 'IP_BANNED') {
+            showBan({ reason: data.reason, expiresAt: data.expiresAt });
+        }
+    });
+    socket.on('playback:state', () => {
+        // Статус "идет сейчас" меняется вместе с schedule:changed от сервера.
+    });
+
+    function applySettings() {
+        siteTitle.textContent = settings.siteTitle;
+        document.title = `Афиша сеансов — ${settings.siteTitle}`;
+        subtitle.textContent = `${settings.hallName} · время указано по часовому поясу ${settings.timezone}`;
+    }
+
+    banRefreshBtn.addEventListener('click', () => location.reload());
+
+    (async function init() {
+        let banned = false;
+        try {
+            const state = await api('/api/public/state');
+            settings = { ...settings, ...(state.settings || {}) };
+        } catch (err) {
+            const ban = banDetailsFromError(err);
+            if (ban) {
+                banned = true;
+                applySettings();
+                showBan(ban);
+            }
+        }
+        applySettings();
+        if (!banned) {
+            await load();
+            socket.connect();
+        }
+    })();
+})();

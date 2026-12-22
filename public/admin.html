@@ -1,76 +1,446 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Админ-панель - Sync Cinema</title>
-    <link rel="stylesheet" href="style.css">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#121212">
+    <meta name="robots" content="noindex, nofollow">
+    <title>Админ-панель — ИТД Cinema</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/style.css">
+    <script src="/config.js"></script>
+    <script src="/js/common.js" defer></script>
+    <script src="/js/admin.js" defer></script>
 </head>
-<body>
-    <header>
-        <h1>
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#8e8e93" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-            Управление ИТД Кинотеатром
+<body class="admin-page">
+    <header class="topbar">
+        <h1 class="brand">
+            <svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#0a84ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+            <span>ИТД Cinema<span class="brand-suffix"> · Админка</span></span>
         </h1>
-        <a href="index.html" class="nav-btn" target="_blank">Перейти в зал</a>
+        <nav class="topbar-actions">
+            <a href="/" class="btn btn-secondary" target="_blank" rel="noopener" aria-label="Открыть зал">
+                <span class="label-long">Открыть зал</span>
+                <span class="label-short">Зал</span>
+            </a>
+            <a href="/schedule" class="btn btn-ghost" target="_blank" rel="noopener" aria-label="Афиша">
+                <span class="label-long">Афиша</span>
+                <span class="label-short">Афиша</span>
+            </a>
+            <button id="logout-btn" class="btn btn-ghost hidden" type="button">Выйти</button>
+        </nav>
     </header>
 
-    <div class="admin-container">
-        
-        <!-- Секция управления плеером и фильмом -->
-        <div class="admin-section">
-            <h2>Управление фильмом</h2>
-            <div class="admin-input-group">
-                <input type="text" id="movie-url" placeholder="Ссылка на .mp4 файл">
-                <button class="admin-btn" id="set-movie-btn">Запустить фильм</button>
-            </div>
-            <div style="margin-top: 15px; border-radius: 12px; overflow: hidden; border: 1px solid #3a3a3c;">
-                <video id="admin-video" controls style="width: 100%; max-height: 400px; background: #000; display: block;" referrerpolicy="no-referrer"></video>
-            </div>
-            <p><em>* Дополнительные настройки видео (заглушка)</em></p>
-        </div>
+    <div id="conn-banner" class="conn-banner hidden" role="status">Соединение с сервером потеряно. Переподключение…</div>
 
-        <!-- Секция чата -->
-        <div class="admin-section">
-            <h2>Настройки чата</h2>
-            <div class="admin-input-group">
-                <button class="admin-btn" id="toggle-chat-btn">Включить чат (Сейчас: Выкл)</button>
-            </div>
-            <p><em>* Фильтры мата и модерация (заглушка)</em></p>
-        </div>
-
-        <!-- Секция афиши -->
-        <div class="admin-section">
-            <h2>Управление афишей</h2>
-            <div class="admin-input-group">
-                <input type="text" id="sched-title" placeholder="Название фильма">
-                <input type="text" id="sched-time" placeholder="Время (напр. 18:00)">
-                <input type="text" id="sched-genre" placeholder="Жанр">
-                <button class="admin-btn" id="add-sched-btn">Добавить в афишу</button>
-            </div>
-            <table class="admin-table">
-                <thead>
-                    <tr><th>Название</th><th>Время</th><th>Жанр</th><th>Действие</th></tr>
-                </thead>
-                <tbody id="admin-schedule-list"></tbody>
-            </table>
-            <p><em>* Настройка фонов афиши (заглушка)</em></p>
-        </div>
-
-        <!-- Секция пользователей -->
-        <div class="admin-section">
-            <h2>Пользователи онлайн</h2>
-            <table class="admin-table">
-                <thead>
-                    <tr><th>Никнейм</th><th>IP Адрес</th><th>Браузер (User-Agent)</th></tr>
-                </thead>
-                <tbody id="users-list"></tbody>
-            </table>
-        </div>
-
+    <div id="admin-login" class="login-overlay" role="dialog" aria-modal="true" aria-labelledby="admin-login-title">
+        <form class="login-box" id="admin-login-form" novalidate>
+            <div class="login-logo" aria-hidden="true">ИТД</div>
+            <h2 id="admin-login-title">Вход в админ-панель</h2>
+            <p class="muted">Доступ только для администратора кинотеатра.</p>
+            <input type="text" id="admin-username" name="username" placeholder="Логин" value="admin" maxlength="64" autocomplete="username" required>
+            <input type="password" id="admin-password" name="password" placeholder="Пароль" maxlength="200" autocomplete="current-password" required>
+            <p id="admin-login-error" class="form-error hidden" role="alert"></p>
+            <button id="admin-login-btn" class="btn btn-primary btn-block" type="submit">Войти</button>
+        </form>
     </div>
 
-    <script src="/socket.io/socket.io.js"></script>
-    <script src="admin.js"></script>
+    <div id="admin-app" class="admin-app hidden">
+        <nav class="admin-tabs" id="admin-tabs" aria-label="Разделы админки">
+            <button class="tab-btn active" type="button" data-tab="live">Эфир</button>
+            <button class="tab-btn" type="button" data-tab="library">Библиотека</button>
+            <button class="tab-btn" type="button" data-tab="schedule">Расписание</button>
+            <button class="tab-btn" type="button" data-tab="chat">Чат</button>
+            <button class="tab-btn" type="button" data-tab="settings">Настройки</button>
+        </nav>
+
+        <main class="admin-content">
+            <!-- ЭФИР -->
+            <section class="tab-panel active" data-tab-panel="live">
+                <div class="panel-grid">
+                    <div class="panel">
+                        <div class="panel-head">
+                            <h2>Текущий показ</h2>
+                            <span id="live-state-badge" class="badge badge-idle">Свободно</span>
+                        </div>
+                        <div id="live-idle" class="empty-state empty-state-small">
+                            Сейчас зал свободен. Запустите фильм из медиатеки или по расписанию.
+                        </div>
+                        <div id="live-active" class="hidden">
+                            <h3 id="live-title" class="live-title"></h3>
+                            <p id="live-meta" class="muted"></p>
+                            <div class="seek-line">
+                                <span id="live-current">0:00</span>
+                                <input type="range" id="seek-range" min="0" max="100" step="0.1" value="0" aria-label="Перемотка">
+                                <span id="live-duration">0:00</span>
+                            </div>
+                            <div class="button-row">
+                                <button id="btn-pause" class="btn btn-secondary" type="button">Пауза</button>
+                                <button id="btn-resume" class="btn btn-primary" type="button">Продолжить</button>
+                                <button id="btn-restart" class="btn btn-secondary" type="button">С начала</button>
+                                <button id="btn-end" class="btn btn-danger" type="button">Завершить показ</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="panel">
+                        <div class="panel-head">
+                            <h2>Запустить фильм</h2>
+                        </div>
+                        <form id="live-start-form" class="form-stack">
+                            <label class="field">
+                                <span>Фильм из медиатеки</span>
+                                <select id="live-media-select"></select>
+                            </label>
+                            <button class="btn btn-primary" type="submit">Запустить показ</button>
+                            <p class="muted small">Показ начнётся с начала для всех зрителей. Если сейчас идёт другой фильм, он будет заменён.</p>
+                        </form>
+                    </div>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-head">
+                        <h2>Зрители онлайн</h2>
+                        <span id="users-count" class="muted"></span>
+                    </div>
+                    <div class="table-wrap">
+                        <table class="data-table">
+                            <thead>
+                                <tr><th>Никнейм</th><th>IP-адрес</th><th>Браузер</th><th>Действия</th></tr>
+                            </thead>
+                            <tbody id="users-list"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-head">
+                        <h2>Муты и баны по IP</h2>
+                        <span id="restrictions-count" class="muted"></span>
+                    </div>
+                    <div class="manual-restriction">
+                        <label class="field">
+                            <span>IP-адрес вручную</span>
+                            <input type="text" id="manual-ip" maxlength="64" placeholder="Например, 203.0.113.10" autocomplete="off" spellcheck="false">
+                        </label>
+                        <div class="button-row">
+                            <button id="manual-mute-btn" class="btn btn-secondary" type="button">Замутить</button>
+                            <button id="manual-ban-btn" class="btn btn-danger" type="button">Забанить</button>
+                        </div>
+                    </div>
+                    <p class="muted small">Ограничение действует на всех зрителей с этим IP-адресом. Мут запрещает писать в чат, бан — входить в зал и смотреть видео.</p>
+                    <div class="table-wrap">
+                        <table class="data-table restrictions-table">
+                            <thead>
+                                <tr><th>IP-адрес</th><th>Тип</th><th>Причина</th><th>Действует до</th><th>Действия</th></tr>
+                            </thead>
+                            <tbody id="restrictions-list"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- БИБЛИОТЕКА -->
+            <section class="tab-panel" data-tab-panel="library">
+                <div class="panel-grid">
+                    <div class="panel">
+                        <div class="panel-head"><h2>Загрузить видео на сервер</h2></div>
+                        <form id="upload-form" class="form-stack" novalidate>
+                            <label class="field">
+                                <span>Видеофайл</span>
+                                <input type="file" id="upload-file" accept="video/*,.mkv,.avi,.mov,.webm,.ts,.mpg,.mpeg,.wmv,.flv" required>
+                            </label>
+                            <p class="muted">Файл загружается частями и докачивается при сбое. Сервер всё равно приводит видео к 720p — файлы больше 100 МБ лучше заранее сжать до 720p, это ускорит загрузку.</p>
+                            <div class="form-row">
+                                <label class="field">
+                                    <span>Название</span>
+                                    <input type="text" id="upload-title" maxlength="120" placeholder="Например: Большой Бак Банни">
+                                </label>
+                                <label class="field">
+                                    <span>Жанр</span>
+                                    <input type="text" id="upload-genre" maxlength="60" placeholder="Комедия">
+                                </label>
+                            </div>
+                            <label class="field">
+                                <span>Описание</span>
+                                <textarea id="upload-description" rows="2" maxlength="2000" placeholder="Необязательно"></textarea>
+                            </label>
+                            <button id="upload-btn" class="btn btn-primary" type="submit">Загрузить и обработать</button>
+                            <div id="upload-progress" class="upload-progress hidden">
+                                <div class="upload-progress-info">
+                                    <div class="progress-bar"><div id="upload-bar" class="progress-fill"></div></div>
+                                    <span id="upload-progress-text" class="muted small">0%</span>
+                                </div>
+                                <button id="upload-cancel-btn" class="btn btn-danger btn-small" type="button">Отменить загрузку</button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <div class="panel">
+                        <div class="panel-head"><h2>Добавить видео с YouTube</h2></div>
+                        <form id="youtube-form" class="form-stack" novalidate>
+                            <label class="field">
+                                <span>Ссылка на ролик YouTube</span>
+                                <input type="url" id="yt-url" maxlength="1000" placeholder="https://www.youtube.com/watch?v=..." required>
+                            </label>
+                            <div class="form-row">
+                                <label class="field">
+                                    <span>Название (необязательно)</span>
+                                    <input type="text" id="yt-title" maxlength="120" placeholder="Возьмём из YouTube">
+                                </label>
+                                <label class="field">
+                                    <span>Жанр</span>
+                                    <input type="text" id="yt-genre" maxlength="60" placeholder="Например: Документальное">
+                                </label>
+                            </div>
+                            <label class="field">
+                                <span>Описание</span>
+                                <textarea id="yt-description" rows="2" maxlength="2000" placeholder="Необязательно"></textarea>
+                            </label>
+                            <button id="youtube-btn" class="btn btn-primary" type="submit">Добавить и скачать на сервер</button>
+                            <p class="muted small">Сервер сам получит ролик и сохранит его локально. Зрители не обращаются к YouTube. Прямые эфиры и DRM-видео не поддерживаются.</p>
+                        </form>
+                    </div>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-head">
+                        <h2>Медиатека</h2>
+                        <span id="media-count" class="muted"></span>
+                    </div>
+                    <div class="table-wrap">
+                        <table class="data-table media-table">
+                            <thead>
+                                <tr><th>Фильм</th><th>Источник</th><th>Параметры</th><th>Статус</th><th>Действия</th></tr>
+                            </thead>
+                            <tbody id="media-list"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- РАСПИСАНИЕ -->
+            <section class="tab-panel" data-tab-panel="schedule">
+                <div class="panel">
+                    <div class="panel-head">
+                        <h2 id="screening-form-title">Новый сеанс</h2>
+                        <span id="screening-tz-hint" class="muted small"></span>
+                    </div>
+                    <form id="screening-form" class="form-stack" novalidate>
+                        <input type="hidden" id="screening-id" value="">
+                        <div class="form-row form-row-3">
+                            <label class="field">
+                                <span>Фильм</span>
+                                <select id="screening-media" required></select>
+                            </label>
+                            <label class="field">
+                                <span>Дата и время сеанса</span>
+                                <input type="datetime-local" id="screening-starts" required>
+                            </label>
+                            <label class="field">
+                                <span>Название в афише (необязательно)</span>
+                                <input type="text" id="screening-title-override" maxlength="120" placeholder="Как в медиатеке">
+                            </label>
+                        </div>
+                        <div class="form-row">
+                            <label class="field">
+                                <span>Жанр в афише (необязательно)</span>
+                                <input type="text" id="screening-genre-override" maxlength="60" placeholder="Как в медиатеке">
+                            </label>
+                            <label class="checkbox-field">
+                                <input type="checkbox" id="screening-auto" checked>
+                                <span>Запускать автоматически в назначенное время, если зал свободен</span>
+                            </label>
+                        </div>
+                        <div class="button-row">
+                            <button id="screening-submit" class="btn btn-primary" type="submit">Добавить в афишу</button>
+                            <button id="screening-cancel-edit" class="btn btn-ghost hidden" type="button">Отменить редактирование</button>
+                        </div>
+                    </form>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-head"><h2>Все сеансы</h2></div>
+                    <div class="table-wrap">
+                        <table class="data-table">
+                            <thead>
+                                <tr><th>Дата и время</th><th>Фильм</th><th>Автостарт</th><th>Статус</th><th>Действия</th></tr>
+                            </thead>
+                            <tbody id="screenings-list"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ЧАТ -->
+            <section class="tab-panel" data-tab-panel="chat">
+                <div class="panel">
+                    <div class="panel-head"><h2>Настройки чата</h2></div>
+                    <form id="chat-settings-form" class="form-stack" novalidate>
+                        <label class="checkbox-field">
+                            <input type="checkbox" id="chat-enabled">
+                            <span>Чат включён для зрителей</span>
+                        </label>
+                        <div class="form-row">
+                            <label class="field field-narrow">
+                                <span>Медленный режим, секунд между сообщениями</span>
+                                <input type="number" id="chat-slow" min="0" max="300" step="1" value="0">
+                            </label>
+                            <label class="field">
+                                <span>Запрещённые слова (по одному в строке или через запятую)</span>
+                                <textarea id="chat-banned" rows="3" placeholder="слово1, слово2"></textarea>
+                            </label>
+                        </div>
+                        <div class="button-row">
+                            <button class="btn btn-primary" type="submit">Сохранить настройки чата</button>
+                        </div>
+                    </form>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-head">
+                        <h2>Сообщения в чате</h2>
+                        <button id="chat-clear-btn" class="btn btn-danger btn-small" type="button">Очистить историю</button>
+                    </div>
+                    <div id="chat-moderation-list" class="moderation-list"></div>
+                </div>
+            </section>
+
+            <!-- НАСТРОЙКИ -->
+            <section class="tab-panel" data-tab-panel="settings">
+                <div class="panel-grid">
+                    <div class="panel">
+                        <div class="panel-head"><h2>Настройки кинотеатра</h2></div>
+                        <form id="settings-form" class="form-stack" novalidate>
+                            <div class="form-row">
+                                <label class="field">
+                                    <span>Название сайта</span>
+                                    <input type="text" id="site-title-input" maxlength="80" required>
+                                </label>
+                                <label class="field">
+                                    <span>Название зала</span>
+                                    <input type="text" id="hall-name-input" maxlength="80" required>
+                                </label>
+                            </div>
+                            <div class="form-row">
+                                <label class="field">
+                                    <span>Часовой пояс расписания</span>
+                                    <select id="timezone-select"></select>
+                                </label>
+                                <label class="field field-narrow">
+                                    <span>Льготный период автостарта, минут</span>
+                                    <input type="number" id="auto-grace-input" min="0" max="240" step="1" required>
+                                </label>
+                            </div>
+                            <p class="muted small">Если зал занят в момент начала сеанса, автостарт подождёт освобождения зала в пределах льготного периода. Позже сеанс получит статус «Пропущен» — его можно запустить вручную.</p>
+                            <div class="button-row">
+                                <button class="btn btn-primary" type="submit">Сохранить настройки</button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <div class="panel">
+                        <div class="panel-head"><h2>Смена пароля администратора</h2></div>
+                        <form id="password-form" class="form-stack" novalidate>
+                            <label class="field">
+                                <span>Текущий пароль</span>
+                                <input type="password" id="current-password" maxlength="200" autocomplete="current-password" required>
+                            </label>
+                            <div class="form-row">
+                                <label class="field">
+                                    <span>Новый пароль (от 10 символов)</span>
+                                    <input type="password" id="new-password" maxlength="200" autocomplete="new-password" required>
+                                </label>
+                                <label class="field">
+                                    <span>Повторите новый пароль</span>
+                                    <input type="password" id="confirm-password" maxlength="200" autocomplete="new-password" required>
+                                </label>
+                            </div>
+                            <div class="button-row">
+                                <button class="btn btn-primary" type="submit">Изменить пароль</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- Модальное окно редактирования фильма -->
+    <div id="edit-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title">
+        <form id="edit-form" class="modal-card form-stack" novalidate>
+            <div class="modal-head">
+                <h3 id="edit-modal-title">Редактировать фильм</h3>
+                <button type="button" id="edit-modal-close" class="btn btn-ghost btn-small" aria-label="Закрыть">✕</button>
+            </div>
+            <input type="hidden" id="edit-id">
+            <label class="field">
+                <span>Название</span>
+                <input type="text" id="edit-title" maxlength="120" required>
+            </label>
+            <label class="field">
+                <span>Жанр</span>
+                <input type="text" id="edit-genre" maxlength="60">
+            </label>
+            <label class="field">
+                <span>Описание</span>
+                <textarea id="edit-description" rows="4" maxlength="2000"></textarea>
+            </label>
+            <div class="button-row">
+                <button type="submit" class="btn btn-primary">Сохранить</button>
+                <button type="button" id="edit-cancel" class="btn btn-ghost">Отмена</button>
+            </div>
+        </form>
+    </div>
+
+    <!-- Модальное окно мута/бана -->
+    <div id="restriction-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="restriction-modal-title">
+        <form id="restriction-form" class="modal-card form-stack" novalidate>
+            <div class="modal-head">
+                <h3 id="restriction-modal-title">Ограничение по IP</h3>
+                <button type="button" id="restriction-modal-close" class="btn btn-ghost btn-small" aria-label="Закрыть">✕</button>
+            </div>
+            <input type="hidden" id="restriction-ip">
+            <input type="hidden" id="restriction-kind">
+            <p id="restriction-target" class="muted small"></p>
+            <label class="field">
+                <span>Причина ограничения</span>
+                <textarea id="restriction-reason" rows="3" maxlength="300" placeholder="Например: спам и оскорбления в чате" required></textarea>
+            </label>
+            <label class="field">
+                <span>Срок действия</span>
+                <select id="restriction-duration">
+                    <option value="60">1 час</option>
+                    <option value="1440">24 часа</option>
+                    <option value="10080">7 дней</option>
+                    <option value="43200">30 дней</option>
+                    <option value="custom">Другой срок</option>
+                    <option value="forever">Навсегда</option>
+                </select>
+            </label>
+            <div id="restriction-custom" class="form-row hidden">
+                <label class="field">
+                    <span>Свой срок</span>
+                    <input type="number" id="restriction-custom-value" min="1" max="525600" step="1" value="2" inputmode="numeric">
+                </label>
+                <label class="field">
+                    <span>Единица</span>
+                    <select id="restriction-custom-unit">
+                        <option value="minutes">минут</option>
+                        <option value="hours" selected>часов</option>
+                        <option value="days">дней</option>
+                    </select>
+                </label>
+            </div>
+            <p id="restriction-warning" class="form-warning hidden"></p>
+            <p class="muted small">Ограничение действует по IP-адресу и на всех зрителей за этим адресом. Причина и срок будут показаны зрителю.</p>
+            <div class="button-row modal-actions">
+                <button id="restriction-submit" class="btn btn-primary" type="submit">Применить</button>
+                <button id="restriction-cancel" class="btn btn-ghost" type="button">Отмена</button>
+            </div>
+        </form>
+    </div>
+
+    <script src="/js/socket.io.min.js"></script>
 </body>
 </html>
