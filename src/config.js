@@ -74,6 +74,7 @@ function loadConfig(env = process.env) {
         ytdlpProxy: env.YTDLP_PROXY || '',
         ytdlpCookiesFile: env.YTDLP_COOKIES_FILE || '',
         ytdlpForceIpv6: ['1', 'true', 'yes', 'on'].includes(String(env.YTDLP_FORCE_IPV6 || '').toLowerCase()),
+        ytdlpForceIpv4: ['1', 'true', 'yes', 'on'].includes(String(env.YTDLP_FORCE_IPV4 || '').toLowerCase()),
         adminUsername: env.ADMIN_USERNAME || 'admin',
         adminPassword: env.ADMIN_PASSWORD || '',
         schedulerIntervalMs: numberFromEnv(env.SCHEDULER_INTERVAL_MS, 5000),

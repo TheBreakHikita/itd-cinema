@@ -275,6 +275,7 @@ function ytBaseArgs(config) {
     if (config.ytdlpProxy) args.push('--proxy', config.ytdlpProxy);
     if (config.ytdlpCookiesFile) args.push('--cookies', config.ytdlpCookiesFile);
     if (config.ytdlpForceIpv6) args.push('--force-ipv6');
+    if (config.ytdlpForceIpv4) args.push('--force-ipv4');
     if (
         config.ffmpegBin &&
         (path.isAbsolute(config.ffmpegBin) || config.ffmpegBin.includes('/') || config.ffmpegBin.includes('\\'))

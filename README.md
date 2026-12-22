@@ -79,7 +79,8 @@ systemctl restart itd-cinema-worker
 
 - `YTDLP_PROXY=http://user:password@host:port` — исходящий прокси для `yt-dlp`;
 - `YTDLP_COOKIES_FILE=/etc/itd-cinema/yt-dlp-cookies.txt` — файл cookies (владелец `root:itdcinema`, права `0640`);
-- `YTDLP_FORCE_IPV6=true` — если сервер может ходить в интернет только по IPv6 (частая ситуация, когда IPv4-HTTP заблокирован).
+- `YTDLP_FORCE_IPV6=true` — если сервер может ходить в интернет только по IPv6 (частая ситуация, когда IPv4-HTTP заблокирован);
+- `YTDLP_FORCE_IPV4=true` — если IPv6 до `googlevideo.com` не работает и скачивание видео обрывается по таймауту.
 
 Затем `systemctl restart itd-cinema-worker` и нажмите «Повторить» у фильма в админке. Прямые эфиры, платный контент и DRM не поддерживаются; загружайте только контент, на который у вас есть права.
 
