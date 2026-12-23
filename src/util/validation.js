@@ -24,25 +24,87 @@ const booleanField = z.preprocess((value) => {
     return value;
 }, z.boolean());
 
+function isHttpUrl(value) {
+    try {
+        const url = new URL(value);
+        return url.protocol === 'http:' || url.protocol === 'https:';
+    } catch {
+        return false;
+    }
+}
+
+const adEmojiField = z.preprocess(
+    (value) => {
+        if (value === undefined) return undefined;
+        if (value === null) return null;
+        const emoji = String(value).trim();
+        return emoji === '' ? null : emoji;
+    },
+    z.string().max(32).refine(isKnownEmoji, 'Неизвестный смайлик').nullable().optional()
+);
+
+const adLinkField = z.preprocess(
+    (value) => {
+        if (value === undefined) return undefined;
+        if (value === null) return null;
+        const text = String(value).trim();
+        return text === '' ? null : text;
+    },
+    z
+        .string()
+        .max(1000, 'Ссылка слишком длинная')
+        .refine(isHttpUrl, 'Ссылка должна начинаться с http:// или https://')
+        .nullable()
+        .optional()
+);
+
+const adNicknameField = z.preprocess(
+    (value) => {
+        if (value === undefined) return undefined;
+        if (value === null) return '';
+        return String(value).trim();
+    },
+    z.string().max(32, 'Ник должен быть не длиннее 32 символов').optional()
+);
+
 const loginSchema = z.object({
     username: z.string().trim().min(1).max(64),
     password: z.string().min(1).max(200)
 });
 
 const mediaFieldsSchema = z.object({
-    kind: z.enum(['movie', 'intro']).optional().default('movie'),
+    kind: z.enum(['movie', 'intro', 'ad']).optional().default('movie'),
     title: optionalText(120),
     genre: optionalText(60),
-    description: optionalText(2000)
+    description: optionalText(2000),
+    emoji: adEmojiField,
+    nickname: adNicknameField,
+    linkUrl: adLinkField,
+    remotePriority: booleanField.optional().default(false)
 });
 
 const uploadInitSchema = z.object({
     name: z.string().trim().min(1).max(255),
     size: z.coerce.number().int().positive(),
-    kind: z.enum(['movie', 'intro']).optional().default('movie'),
+    kind: z.enum(['movie', 'intro', 'ad']).optional().default('movie'),
     title: optionalText(120),
     genre: optionalText(60),
-    description: optionalText(2000)
+    description: optionalText(2000),
+    emoji: adEmojiField,
+    nickname: adNicknameField,
+    linkUrl: adLinkField,
+    remotePriority: booleanField.optional().default(false)
+});
+
+const adPatchSchema = z.object({
+    emoji: adEmojiField,
+    nickname: adNicknameField,
+    linkUrl: adLinkField,
+    enabled: booleanField.optional()
+});
+
+const adOrderSchema = z.object({
+    ids: z.array(z.coerce.number().int().positive()).min(1).max(5000)
 });
 
 const mediaPatchSchema = z.object({
@@ -107,6 +169,8 @@ const settingsPatchSchema = z.object({
     hallName: z.string().trim().min(1).max(80).optional(),
     timezone: timezoneSchema.optional(),
     autoStartGraceMin: z.coerce.number().int().min(0).max(240).optional(),
+    viewerLimit: z.coerce.number().int().min(0).max(100000).optional(),
+    ipViewerLimit: z.coerce.number().int().min(0).max(1000).optional(),
     chatEnabled: booleanField.optional(),
     chatSlowModeSec: z.coerce.number().int().min(0).max(300).optional(),
     externalEncodingEnabled: booleanField.optional(),
@@ -214,6 +278,8 @@ module.exports = {
     mediaFieldsSchema,
     uploadInitSchema,
     mediaPatchSchema,
+    adPatchSchema,
+    adOrderSchema,
     youtubeSchema,
     afishaPosterCreateSchema,
     afishaPosterPatchSchema,

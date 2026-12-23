@@ -11,6 +11,7 @@ const { createPlayback } = require('./playback');
 const { createScheduler } = require('./scheduler');
 const { createEncodersService } = require('./encoders');
 const { createPresence } = require('./presence');
+const { createStreamSlots } = require('./streamSlots');
 const { createRestrictions } = require('./restrictions');
 const { createApp } = require('./app');
 const { attachRealtime } = require('./realtime');
@@ -59,6 +60,7 @@ async function buildRuntime(config, { logger = console } = {}) {
     const playback = createPlayback(db, { mediaBase });
     const encoders = createEncodersService({ db, config, logger });
     const presence = createPresence();
+    const streamSlots = createStreamSlots();
     const restrictions = createRestrictions({ db });
     const scheduler = createScheduler({
         db,
@@ -90,6 +92,7 @@ async function buildRuntime(config, { logger = console } = {}) {
         screenings,
         playback,
         presence,
+        streamSlots,
         restrictions,
         bus,
         afisha,
@@ -99,7 +102,7 @@ async function buildRuntime(config, { logger = console } = {}) {
     const server = http.createServer(app);
     server.requestTimeout = 6 * 60 * 60 * 1000;
     server.headersTimeout = 65 * 1000;
-    const realtime = attachRealtime({ server, db, config, auth, presence, restrictions, bus });
+    const realtime = attachRealtime({ server, db, config, auth, presence, restrictions, bus, streamSlots });
 
     const timers = [];
     let started = false;
@@ -193,6 +196,7 @@ async function buildRuntime(config, { logger = console } = {}) {
         scheduler,
         encoders,
         presence,
+        streamSlots,
         restrictions,
         app,
         server,

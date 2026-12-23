@@ -8,10 +8,10 @@
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <script src="/config.js"></script>
     <script src="/js/boot.js"></script>
-    <link rel="stylesheet" href="/style.css?v=20261223-2">
-    <script src="/js/common.js?v=20261223-2" defer></script>
-    <script src="/js/emoji-data.js?v=20261223-2" defer></script>
-    <script src="/js/viewer.js?v=20261223-2" defer></script>
+    <link rel="stylesheet" href="/style.css?v=20261223-3">
+    <script src="/js/common.js?v=20261223-3" defer></script>
+    <script src="/js/emoji-data.js?v=20261223-3" defer></script>
+    <script src="/js/viewer.js?v=20261223-3" defer></script>
 </head>
 <body class="viewer-page">
     <header class="topbar">
@@ -73,6 +73,7 @@
         <section class="stage" aria-label="Экран">
             <div class="video-container" id="video-wrap">
                 <video id="video-player" playsinline preload="auto" referrerpolicy="no-referrer"></video>
+                <div id="ad-pill" class="ad-pill hidden" aria-live="polite"></div>
                 <div id="room-loading" class="video-overlay hidden" role="status">
                     <div class="idle-icon" aria-hidden="true">🍿</div>
                     <h2>Подключаемся к залу…</h2>

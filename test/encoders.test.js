@@ -228,3 +228,48 @@ test('Кодировщики: неверный код, release и локальн
         await runtime.cleanup();
     }
 });
+
+test('Кодировщики: приоритет внешнего компьютера для выбранного видео', async () => {
+    const runtime = await makeRuntime({
+        ENCODER_LOCAL_GRACE_MS: '5000',
+        ENCODER_PRIORITY_WAIT_MS: '60000',
+        ENCODER_ONLINE_WINDOW_MS: '120000'
+    });
+    try {
+        const now = Date.now();
+        runtime.encoders.setExternalEnabled(true);
+        const pairing = runtime.encoders.createPairingCode(now);
+        const paired = runtime.encoders.pair({ code: pairing.code, name: 'Домашний ПК', version: 'test', capabilities: {} }, now);
+        const encoderId = paired.encoder.id;
+        runtime.db.prepare('UPDATE encoders SET last_seen_at = ? WHERE id = ?').run(now, encoderId);
+
+        const regular = makeSourceJob(runtime, 'Обычный фильм');
+        runtime.db.prepare('UPDATE encode_jobs SET created_at = ? WHERE id = ?').run(now - 10000, regular.jobId);
+
+        const priority = makeSourceJob(runtime, 'Приоритетный фильм');
+        runtime.db.prepare('UPDATE media SET remote_priority = 1 WHERE id = ?').run(priority.mediaId);
+        const oldJob = runtime.db.prepare('SELECT * FROM encode_jobs WHERE id = ?').get(priority.jobId);
+        const priorityJobId = runtime.encoders.createJob({
+            mediaId: priority.mediaId,
+            sourcePath: oldJob.source_path,
+            sourceSize: oldJob.source_size,
+            sourceSha256: oldJob.source_sha256
+        });
+
+        // Внешний ПК берёт приоритетное задание первым, даже если оно новее.
+        const remote = runtime.encoders.claimRemoteJob({ id: encoderId }, now);
+        assert.equal(remote.id, priorityJobId);
+        runtime.encoders.releaseJob(remote.id, { encoderId, leaseToken: remote.leaseToken, failed: false }, now);
+
+        // Локальный VPS пока не берёт приоритетное задание, но берёт обычное.
+        const localRegular = runtime.encoders.claimLocalJob(now);
+        assert.equal(localRegular.id, regular.jobId);
+        assert.equal(runtime.encoders.claimLocalJob(now), null);
+
+        // После страховочного ожидания приоритетное задание может взять VPS.
+        const localPriority = runtime.encoders.claimLocalJob(now + 61000);
+        assert.equal(localPriority.id, priorityJobId);
+    } finally {
+        await runtime.cleanup();
+    }
+});

@@ -7,7 +7,9 @@ const DEFAULTS = {
     chat_slow_mode_sec: '0',
     banned_words: '[]',
     external_encoding_enabled: 'false',
-    intro_media_id: ''
+    intro_media_id: '',
+    viewer_limit: '0',
+    ip_viewer_limit: '2'
 };
 
 const KEY_MAP = {
@@ -19,7 +21,9 @@ const KEY_MAP = {
     chatSlowModeSec: 'chat_slow_mode_sec',
     bannedWords: 'banned_words',
     externalEncodingEnabled: 'external_encoding_enabled',
-    introMediaId: 'intro_media_id'
+    introMediaId: 'intro_media_id',
+    viewerLimit: 'viewer_limit',
+    ipViewerLimit: 'ip_viewer_limit'
 };
 
 function getRawSettings(db) {
@@ -45,6 +49,8 @@ function getSettings(db) {
     const grace = Number(raw.auto_start_grace_min);
     const slow = Number(raw.chat_slow_mode_sec);
     const introMediaId = Number(raw.intro_media_id);
+    const viewerLimit = Number(raw.viewer_limit);
+    const ipViewerLimit = Number(raw.ip_viewer_limit);
     return {
         siteTitle: raw.site_title,
         hallName: raw.hall_name,
@@ -54,7 +60,9 @@ function getSettings(db) {
         chatSlowModeSec: Number.isFinite(slow) ? Math.max(0, Math.min(300, slow)) : 0,
         bannedWords: parseWords(raw.banned_words),
         externalEncodingEnabled: raw.external_encoding_enabled === 'true',
-        introMediaId: Number.isInteger(introMediaId) && introMediaId > 0 ? introMediaId : null
+        introMediaId: Number.isInteger(introMediaId) && introMediaId > 0 ? introMediaId : null,
+        viewerLimit: Number.isFinite(viewerLimit) ? Math.max(0, Math.min(100000, Math.trunc(viewerLimit))) : 0,
+        ipViewerLimit: Number.isFinite(ipViewerLimit) ? Math.max(0, Math.min(1000, Math.trunc(ipViewerLimit))) : 2
     };
 }
 
@@ -74,7 +82,9 @@ function serializeSetting(key, value) {
     if (key === 'banned_words') return JSON.stringify(value);
     if (key === 'chat_enabled' || key === 'external_encoding_enabled') return value ? 'true' : 'false';
     if (key === 'intro_media_id') return value ? String(value) : '';
-    if (key === 'auto_start_grace_min' || key === 'chat_slow_mode_sec') return String(value);
+    if (key === 'auto_start_grace_min' || key === 'chat_slow_mode_sec' || key === 'viewer_limit' || key === 'ip_viewer_limit') {
+        return String(value);
+    }
     return String(value);
 }
 

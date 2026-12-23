@@ -402,7 +402,7 @@ function createEncodersService({ db, config, logger = console }) {
                      FROM encode_jobs j JOIN media m ON m.id = j.media_id
                      WHERE j.state = 'ready' AND j.remote_blocked = 0
                        AND m.status = 'processing' AND m.cancel_requested = 0
-                     ORDER BY j.created_at ASC, j.id ASC
+                     ORDER BY j.remote_priority DESC, j.created_at ASC, j.id ASC
                      LIMIT 1`
                 )
                 .get();
@@ -443,21 +443,25 @@ function createEncodersService({ db, config, logger = console }) {
 
     function claimLocalJob(now = Date.now()) {
         const tx = db.transaction(() => {
-            const waitForRemote =
-                externalEnabled() && hasOnlineRemote(now)
-                    ? now - config.encoderLocalGraceMs
-                    : null;
+            const remoteOnline = externalEnabled() && hasOnlineRemote(now);
+            const waitForRegular = remoteOnline ? now - config.encoderLocalGraceMs : null;
+            const waitForPriority = remoteOnline ? now - config.encoderPriorityWaitMs : null;
             const job = db
                 .prepare(
                     `SELECT j.*, m.title AS media_title, m.duration_sec AS media_duration
                      FROM encode_jobs j JOIN media m ON m.id = j.media_id
                      WHERE j.state = 'ready'
                        AND m.status = 'processing' AND m.cancel_requested = 0
-                       AND (? IS NULL OR j.remote_blocked = 1 OR j.created_at <= ?)
-                     ORDER BY j.created_at ASC, j.id ASC
+                       AND (
+                           ? = 0
+                           OR j.remote_blocked = 1
+                           OR (j.remote_priority = 0 AND j.created_at <= ?)
+                           OR (j.remote_priority = 1 AND j.created_at <= ?)
+                       )
+                     ORDER BY j.remote_priority DESC, j.created_at ASC, j.id ASC
                      LIMIT 1`
                 )
-                .get(waitForRemote, waitForRemote);
+                .get(remoteOnline ? 1 : 0, waitForRegular, waitForPriority);
             if (!job) return null;
             const info = db
                 .prepare(
@@ -549,14 +553,25 @@ function createEncodersService({ db, config, logger = console }) {
     function createJob({ mediaId, sourcePath, sourceSize, sourceSha256 }, now = Date.now()) {
         const tx = db.transaction(() => {
             db.prepare('DELETE FROM encode_jobs WHERE media_id = ?').run(Number(mediaId));
+            const mediaRow = db
+                .prepare('SELECT remote_priority FROM media WHERE id = ?')
+                .get(Number(mediaId));
             const info = db
                 .prepare(
                     `INSERT INTO encode_jobs
-                        (media_id, state, progress, attempts, remote_blocked, source_path, source_size,
-                         source_sha256, created_at, updated_at)
-                     VALUES (?, 'ready', 0, 0, 0, ?, ?, ?, ?, ?)`
+                        (media_id, state, progress, attempts, remote_blocked, remote_priority,
+                         source_path, source_size, source_sha256, created_at, updated_at)
+                     VALUES (?, 'ready', 0, 0, 0, ?, ?, ?, ?, ?, ?)`
                 )
-                .run(Number(mediaId), sourcePath, Number(sourceSize), sourceSha256, now, now);
+                .run(
+                    Number(mediaId),
+                    mediaRow && mediaRow.remote_priority ? 1 : 0,
+                    sourcePath,
+                    Number(sourceSize),
+                    sourceSha256,
+                    now,
+                    now
+                );
             db.prepare("UPDATE media SET progress = 50, error = NULL, updated_at = ? WHERE id = ? AND status = 'processing'").run(
                 now,
                 Number(mediaId)

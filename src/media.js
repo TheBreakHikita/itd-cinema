@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { attachAd, parseAdQueue } = require('./ads');
 
 const ALLOWED_EXTENSIONS = new Set([
     '.mp4', '.m4v', '.mov', '.mkv', '.webm', '.avi', '.ts', '.mpg', '.mpeg', '.wmv', '.flv', '.ogv', '.3gp'
@@ -114,6 +115,7 @@ function createMediaService({ db, config, HttpError, removePosterFile = null }) 
             progress: row.progress,
             error: row.error || null,
             cancelRequested: Boolean(row.cancel_requested),
+            remotePriority: Boolean(row.remote_priority),
             durationSec: row.duration_sec,
             width: row.width,
             height: row.height,
@@ -146,7 +148,43 @@ function createMediaService({ db, config, HttpError, removePosterFile = null }) 
     }
 
     function listIntros() {
-        return listByKind('intro');
+        return db
+            .prepare(
+                `SELECT m.*, j.state AS encode_state, e.name AS encoder_name
+                 FROM media m
+                 LEFT JOIN encode_jobs j ON j.media_id = m.id
+                 LEFT JOIN encoders e ON e.id = j.owner_encoder_id
+                 WHERE m.kind = 'intro'
+                   AND NOT EXISTS (SELECT 1 FROM ads a WHERE a.media_id = m.id)
+                 ORDER BY m.id DESC`
+            )
+            .all()
+            .map(serialize);
+    }
+
+    function listAds() {
+        return db
+            .prepare(
+                `SELECT m.*, j.state AS encode_state, e.name AS encoder_name,
+                        a.id AS ad_id, a.emoji AS ad_emoji, a.nickname AS ad_nickname,
+                        a.link_url AS ad_link_url, a.enabled AS ad_enabled, a.sort_order AS ad_sort_order
+                 FROM ads a
+                 JOIN media m ON m.id = a.media_id
+                 LEFT JOIN encode_jobs j ON j.media_id = m.id
+                 LEFT JOIN encoders e ON e.id = j.owner_encoder_id
+                 ORDER BY a.sort_order ASC, a.id ASC`
+            )
+            .all()
+            .map((row) => ({
+                ...serialize(row),
+                kind: 'ad',
+                adId: row.ad_id,
+                emoji: row.ad_emoji || '',
+                nickname: row.ad_nickname || '',
+                linkUrl: row.ad_link_url || '',
+                enabled: Boolean(row.ad_enabled),
+                sortOrder: row.ad_sort_order
+            }));
     }
 
     function getMediaRow(id) {
@@ -162,27 +200,33 @@ function createMediaService({ db, config, HttpError, removePosterFile = null }) 
         if (!ext) {
             throw new HttpError(400, 'BAD_FILE_TYPE', 'Недопустимый формат видеофайла');
         }
-        const mediaKind = kind === 'intro' ? 'intro' : 'movie';
+        const requestedKind = kind === 'ad' ? 'ad' : kind === 'intro' ? 'intro' : 'movie';
+        const mediaKind = requestedKind === 'ad' ? 'intro' : requestedKind;
         assertDiskSpace(sizeBytes);
         const safeName = safeOriginalName(originalName);
-        const title =
-            (fields.title && fields.title.trim()) ||
-            (mediaKind === 'intro' ? 'Видео перед показом' : titleFromFilename(safeName));
+        const fallbackTitle =
+            requestedKind === 'ad'
+                ? 'Реклама'
+                : requestedKind === 'intro'
+                  ? 'Видео перед показом'
+                  : titleFromFilename(safeName);
+        const title = (fields.title && fields.title.trim()) || fallbackTitle;
         const now = Date.now();
         const info = db
             .prepare(
                 `INSERT INTO media
                     (title, title_auto, description, genre, kind, source_type, source_url, original_name,
-                     status, progress, size_bytes, created_at, updated_at)
-                 VALUES (?, 0, ?, ?, ?, 'upload', NULL, ?, 'queued', 0, ?, ?, ?)`
+                     status, progress, size_bytes, remote_priority, created_at, updated_at)
+                 VALUES (?, 0, ?, ?, ?, 'upload', NULL, ?, 'queued', 0, ?, ?, ?, ?)`
             )
             .run(
                 title.slice(0, 120),
                 (fields.description || '').trim(),
-                mediaKind === 'intro' ? '' : (fields.genre || '').trim(),
+                requestedKind === 'movie' ? (fields.genre || '').trim() : '',
                 mediaKind,
                 safeName,
                 sizeBytes,
+                fields.remotePriority ? 1 : 0,
                 now,
                 now
             );
@@ -190,6 +234,18 @@ function createMediaService({ db, config, HttpError, removePosterFile = null }) 
         const workDir = path.join(config.workDir, String(id));
         const target = path.join(workDir, `source${ext}`);
         try {
+            if (requestedKind === 'ad') {
+                attachAd(
+                    db,
+                    id,
+                    {
+                        emoji: fields.emoji,
+                        nickname: fields.nickname,
+                        linkUrl: fields.linkUrl
+                    },
+                    now
+                );
+            }
             fs.mkdirSync(workDir, { recursive: true });
             moveFile(filePath, target);
             db.prepare('UPDATE media SET source_path = ?, updated_at = ? WHERE id = ?').run(
@@ -210,7 +266,8 @@ function createMediaService({ db, config, HttpError, removePosterFile = null }) 
             }
             throw err;
         }
-        return serialize(getMediaRow(id));
+        const item = serialize(getMediaRow(id));
+        return requestedKind === 'ad' ? { ...item, kind: 'ad' } : item;
     }
 
     function createYoutube({ url, title, genre, description }) {
@@ -322,9 +379,14 @@ function createMediaService({ db, config, HttpError, removePosterFile = null }) 
     function deleteMedia(id) {
         const row = getMediaRow(id);
         if (!row) throw new HttpError(404, 'MEDIA_NOT_FOUND', 'Фильм не найден');
-        const active = db
-            .prepare("SELECT 1 AS x FROM playback WHERE media_id = ? OR (phase = 'intro' AND intro_media_id = ?)")
-            .get(row.id, row.id);
+        const playbackRow = db.prepare('SELECT * FROM playback WHERE id = 1').get() || null;
+        const inAdQueue = playbackRow ? parseAdQueue(playbackRow.ad_queue_json).includes(row.id) : false;
+        const active =
+            playbackRow &&
+            (playbackRow.media_id === row.id ||
+                playbackRow.intro_media_id === row.id ||
+                playbackRow.ad_media_id === row.id ||
+                inAdQueue);
         if (active) throw new HttpError(409, 'MEDIA_ACTIVE', 'Нельзя удалить фильм, который сейчас в показе');
         if (row.status === 'processing' || row.status === 'queued') {
             throw new HttpError(409, 'MEDIA_BUSY', 'Дождитесь завершения обработки фильма перед удалением');
@@ -359,6 +421,7 @@ function createMediaService({ db, config, HttpError, removePosterFile = null }) 
         serialize,
         listMedia,
         listIntros,
+        listAds,
         getMediaRow,
         getMedia,
         createUploaded,

@@ -44,10 +44,24 @@ CREATE TABLE IF NOT EXISTS media (
     progress INTEGER NOT NULL DEFAULT 0,
     error TEXT,
     cancel_requested INTEGER NOT NULL DEFAULT 0,
+    remote_priority INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_media_status ON media(status);
+
+CREATE TABLE IF NOT EXISTS ads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    media_id INTEGER NOT NULL UNIQUE REFERENCES media(id) ON DELETE CASCADE,
+    emoji TEXT,
+    nickname TEXT NOT NULL DEFAULT '',
+    link_url TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ads_enabled_order ON ads(enabled, sort_order, id);
 
 CREATE TABLE IF NOT EXISTS screenings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -71,7 +85,11 @@ CREATE TABLE IF NOT EXISTS playback (
     media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE RESTRICT,
     screening_id INTEGER REFERENCES screenings(id) ON DELETE SET NULL,
     intro_media_id INTEGER REFERENCES media(id) ON DELETE SET NULL,
-    phase TEXT NOT NULL DEFAULT 'feature' CHECK (phase IN ('intro', 'feature')),
+    ad_media_id INTEGER REFERENCES media(id) ON DELETE SET NULL,
+    ad_queue_json TEXT NOT NULL DEFAULT '[]',
+    ad_index INTEGER NOT NULL DEFAULT 0,
+    ad_total INTEGER NOT NULL DEFAULT 0,
+    phase TEXT NOT NULL DEFAULT 'feature' CHECK (phase IN ('ad', 'intro', 'feature')),
     is_playing INTEGER NOT NULL DEFAULT 0,
     position_sec REAL NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL,
@@ -149,6 +167,7 @@ CREATE TABLE IF NOT EXISTS encode_jobs (
     progress INTEGER NOT NULL DEFAULT 0,
     attempts INTEGER NOT NULL DEFAULT 0,
     remote_blocked INTEGER NOT NULL DEFAULT 0,
+    remote_priority INTEGER NOT NULL DEFAULT 0,
     source_path TEXT,
     source_size INTEGER,
     source_sha256 TEXT,
@@ -169,6 +188,12 @@ function migrate(db) {
     const tx = db.transaction(() => {
         if (!hasColumn(db, 'media', 'cancel_requested')) {
             db.exec('ALTER TABLE media ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0');
+        }
+        if (!hasColumn(db, 'media', 'remote_priority')) {
+            db.exec('ALTER TABLE media ADD COLUMN remote_priority INTEGER NOT NULL DEFAULT 0');
+        }
+        if (!hasColumn(db, 'encode_jobs', 'remote_priority')) {
+            db.exec('ALTER TABLE encode_jobs ADD COLUMN remote_priority INTEGER NOT NULL DEFAULT 0');
         }
         if (!hasColumn(db, 'screenings', 'hidden_from_public')) {
             db.exec('ALTER TABLE screenings ADD COLUMN hidden_from_public INTEGER NOT NULL DEFAULT 0');
@@ -193,6 +218,35 @@ function migrate(db) {
         }
         if (!hasColumn(db, 'playback', 'intro_media_id')) {
             db.exec('ALTER TABLE playback ADD COLUMN intro_media_id INTEGER REFERENCES media(id) ON DELETE SET NULL');
+        }
+        if (!hasColumn(db, 'playback', 'ad_media_id')) {
+            db.exec(`
+                DROP TABLE IF EXISTS playback_new;
+                CREATE TABLE playback_new (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE RESTRICT,
+                    screening_id INTEGER REFERENCES screenings(id) ON DELETE SET NULL,
+                    intro_media_id INTEGER REFERENCES media(id) ON DELETE SET NULL,
+                    ad_media_id INTEGER REFERENCES media(id) ON DELETE SET NULL,
+                    ad_queue_json TEXT NOT NULL DEFAULT '[]',
+                    ad_index INTEGER NOT NULL DEFAULT 0,
+                    ad_total INTEGER NOT NULL DEFAULT 0,
+                    phase TEXT NOT NULL DEFAULT 'feature' CHECK (phase IN ('ad', 'intro', 'feature')),
+                    is_playing INTEGER NOT NULL DEFAULT 0,
+                    position_sec REAL NOT NULL DEFAULT 0,
+                    updated_at INTEGER NOT NULL,
+                    duration_sec REAL NOT NULL DEFAULT 0
+                );
+                INSERT INTO playback_new
+                    (id, media_id, screening_id, intro_media_id, ad_media_id, ad_queue_json, ad_index, ad_total,
+                     phase, is_playing, position_sec, updated_at, duration_sec)
+                SELECT id, media_id, screening_id, intro_media_id, NULL, '[]', 0, 0,
+                       CASE WHEN phase = 'intro' THEN 'intro' ELSE 'feature' END,
+                       is_playing, position_sec, updated_at, duration_sec
+                FROM playback;
+                DROP TABLE playback;
+                ALTER TABLE playback_new RENAME TO playback;
+            `);
         }
         db.exec(
             'CREATE INDEX IF NOT EXISTS idx_screenings_queue_after ON screenings(queue_after_id);' +

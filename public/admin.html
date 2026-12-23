@@ -7,10 +7,10 @@
     <meta name="robots" content="noindex, nofollow">
     <title>Админ-панель — ИТД Cinema</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="/style.css?v=20261223-2">
+    <link rel="stylesheet" href="/style.css?v=20261223-3">
     <script src="/config.js"></script>
-    <script src="/js/common.js?v=20261223-2" defer></script>
-    <script src="/js/admin.js?v=20261223-2" defer></script>
+    <script src="/js/common.js?v=20261223-3" defer></script>
+    <script src="/js/admin.js?v=20261223-3" defer></script>
 </head>
 <body class="admin-page">
     <header class="topbar">
@@ -176,6 +176,10 @@
                                 <span>Описание</span>
                                 <textarea id="upload-description" rows="2" maxlength="2000" placeholder="Необязательно"></textarea>
                             </label>
+                            <label class="checkbox-field">
+                                <input type="checkbox" id="upload-remote-priority">
+                                <span>Приоритет внешнего компьютера для кодирования</span>
+                            </label>
                             <button id="upload-btn" class="btn btn-primary" type="submit">Загрузить и обработать</button>
                             <div id="upload-progress" class="upload-progress hidden">
                                 <div class="upload-progress-info">
@@ -230,6 +234,10 @@
                                 <input type="text" id="intro-title" maxlength="120" placeholder="Например: Заставка ИТД">
                             </label>
                         </div>
+                        <label class="checkbox-field">
+                            <input type="checkbox" id="intro-remote-priority">
+                            <span>Приоритет внешнего компьютера для кодирования</span>
+                        </label>
                         <div class="button-row">
                             <button id="intro-upload-btn" class="btn btn-primary" type="submit">Загрузить видео</button>
                             <button id="intro-clear-btn" class="btn btn-ghost" type="button">Без вступления</button>
@@ -249,6 +257,62 @@
                                 <tr><th>Видео</th><th>Параметры</th><th>Статус</th><th>Действия</th></tr>
                             </thead>
                             <tbody id="intro-list"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="panel" id="ads-panel">
+                    <div class="panel-head">
+                        <h2>Реклама перед показом</h2>
+                        <span id="ads-selected-label" class="muted small"></span>
+                    </div>
+                    <form id="ad-upload-form" class="form-stack" novalidate>
+                        <div class="form-row">
+                            <label class="field">
+                                <span>Рекламный ролик (файл)</span>
+                                <input type="file" id="ad-file" accept="video/*,.mkv,.avi,.mov,.webm,.ts,.mpg,.mpeg,.wmv,.flv" required>
+                            </label>
+                            <label class="field">
+                                <span>Название (необязательно)</span>
+                                <input type="text" id="ad-title" maxlength="120" placeholder="Например: Реклама партнёра">
+                            </label>
+                        </div>
+                        <div class="form-row">
+                            <label class="field">
+                                <span>Смайлик (необязательно)</span>
+                                <input type="text" id="ad-emoji" maxlength="32" placeholder="Например: 🎬">
+                            </label>
+                            <label class="field">
+                                <span>Ник автора (необязательно)</span>
+                                <input type="text" id="ad-nickname" maxlength="32" placeholder="Например: ИТД Кино">
+                            </label>
+                            <label class="field">
+                                <span>Ссылка (необязательно)</span>
+                                <input type="url" id="ad-link" maxlength="1000" placeholder="https://…">
+                            </label>
+                        </div>
+                        <label class="checkbox-field">
+                            <input type="checkbox" id="ad-remote-priority">
+                            <span>Приоритет внешнего компьютера для кодирования</span>
+                        </label>
+                        <div class="button-row">
+                            <button id="ad-upload-btn" class="btn btn-primary" type="submit">Загрузить рекламу</button>
+                        </div>
+                        <div id="ad-progress" class="upload-progress hidden">
+                            <div class="upload-progress-info">
+                                <div class="progress-bar"><div id="ad-bar" class="progress-fill"></div></div>
+                                <span id="ad-progress-text" class="muted small">0%</span>
+                            </div>
+                            <button id="ad-cancel-btn" class="btn btn-danger btn-small" type="button">Отменить загрузку</button>
+                        </div>
+                    </form>
+                    <p class="muted small">Реклама показывается один раз за непрерывный показ: сначала выбранные ролики по порядку, затем заставка и фильм. Смайлик, ник и ссылка появляются в плеере в таблетке снизу по центру; ссылка открывается в новом окне.</p>
+                    <div class="table-wrap">
+                        <table class="data-table media-table">
+                            <thead>
+                                <tr><th>Реклама</th><th>Показ</th><th>Статус</th><th>Действия</th></tr>
+                            </thead>
+                            <tbody id="ads-list"></tbody>
                         </table>
                     </div>
                 </div>
@@ -466,6 +530,17 @@
                                 </label>
                             </div>
                             <p class="muted small">Если зал занят в момент начала сеанса, автостарт подождёт освобождения зала в пределах льготного периода. Позже сеанс получит статус «Пропущен» — его можно запустить вручную.</p>
+                            <div class="form-row">
+                                <label class="field">
+                                    <span>Лимит зрителей в зале (0 — без ограничения)</span>
+                                    <input type="number" id="viewer-limit-input" min="0" max="100000" step="1" value="0" inputmode="numeric">
+                                </label>
+                                <label class="field">
+                                    <span>Лимит трансляций с одного IP (0 — без ограничения)</span>
+                                    <input type="number" id="ip-viewer-limit-input" min="0" max="1000" step="1" value="2" inputmode="numeric">
+                                </label>
+                            </div>
+                            <p class="muted small">Когда лимит зрителей заполнен или с одного IP открыто слишком много вкладок, новые зрители попадают на страницу очереди в зал и не загружают видео. Администратор не ограничивается.</p>
                             <div class="button-row">
                                 <button class="btn btn-primary" type="submit">Сохранить настройки</button>
                             </div>
@@ -568,6 +643,38 @@
             <div class="button-row">
                 <button type="submit" class="btn btn-primary">Сохранить</button>
                 <button type="button" id="edit-cancel" class="btn btn-ghost">Отмена</button>
+            </div>
+        </form>
+    </div>
+
+    <!-- Модальное окно редактирования рекламы -->
+    <div id="ad-edit-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="ad-edit-modal-title">
+        <form id="ad-edit-form" class="modal-card form-stack" novalidate>
+            <div class="modal-head">
+                <h3 id="ad-edit-modal-title">Редактировать рекламу</h3>
+                <button type="button" id="ad-edit-modal-close" class="btn btn-ghost btn-small" aria-label="Закрыть">✕</button>
+            </div>
+            <input type="hidden" id="ad-edit-id">
+            <p id="ad-edit-target" class="muted small"></p>
+            <label class="field">
+                <span>Смайлик (необязательно)</span>
+                <input type="text" id="ad-edit-emoji" maxlength="32" placeholder="Например: 🎬">
+            </label>
+            <label class="field">
+                <span>Ник автора (необязательно)</span>
+                <input type="text" id="ad-edit-nickname" maxlength="32" placeholder="Например: ИТД Кино">
+            </label>
+            <label class="field">
+                <span>Ссылка (необязательно)</span>
+                <input type="url" id="ad-edit-link" maxlength="1000" placeholder="https://…">
+            </label>
+            <label class="checkbox-field">
+                <input type="checkbox" id="ad-edit-enabled">
+                <span>Показывать этот ролик перед показом</span>
+            </label>
+            <div class="button-row">
+                <button type="submit" class="btn btn-primary">Сохранить</button>
+                <button type="button" id="ad-edit-cancel" class="btn btn-ghost">Отмена</button>
             </div>
         </form>
     </div>

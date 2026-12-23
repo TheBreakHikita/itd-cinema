@@ -42,7 +42,7 @@ function parseApiOrigins() {
 function buildCsp() {
     const origins = parseApiOrigins();
     const media = ["'self'"];
-    const img = ["'self'", 'data:'];
+    const img = ["'self'", 'data:', 'blob:'];
     const connect = ["'self'", 'ws:', 'wss:'];
     if (origins.http) {
         media.push(origins.http);
@@ -189,6 +189,14 @@ const server = http.createServer((req, res) => {
     }
     if (pathname === '/schedule' || pathname === '/schedule.html') {
         sendFile(res, path.join(PUBLIC_DIR, 'schedule.html'), { cacheControl: 'no-cache', method });
+        return;
+    }
+    if (pathname === '/queue' || pathname === '/queue.html') {
+        sendFile(res, path.join(PUBLIC_DIR, 'queue.html'), {
+            cacheControl: 'no-store',
+            method,
+            contentType: 'text/html; charset=utf-8'
+        });
         return;
     }
 

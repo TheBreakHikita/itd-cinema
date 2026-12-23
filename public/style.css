@@ -733,6 +733,69 @@ body.viewer-page {
     animation: pulse 1.4s ease-in-out infinite;
 }
 
+.ad-pill {
+    position: absolute;
+    left: 50%;
+    bottom: 64px;
+    transform: translateX(-50%);
+    z-index: 5;
+    max-width: calc(100% - 28px);
+    padding: 0;
+    pointer-events: auto;
+}
+
+.ad-pill-inner {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 100%;
+    padding: 8px 16px;
+    border-radius: 999px;
+    background: rgba(18, 18, 20, 0.82);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #fff;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.2;
+    text-decoration: none;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    backdrop-filter: blur(8px);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+a.ad-pill-inner {
+    cursor: pointer;
+    transition: background 0.18s, border-color 0.18s, transform 0.18s;
+}
+
+a.ad-pill-inner:hover,
+a.ad-pill-inner:focus-visible {
+    background: rgba(10, 132, 255, 0.78);
+    border-color: rgba(255, 255, 255, 0.35);
+    outline: none;
+}
+
+.ad-pill-emoji {
+    font-size: 17px;
+    line-height: 1;
+    flex: 0 0 auto;
+}
+
+.ad-pill-nick {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ad-pill-link {
+    flex: 0 0 auto;
+    padding-left: 8px;
+    border-left: 1px solid rgba(255, 255, 255, 0.25);
+    color: #dbeaff;
+    font-weight: 700;
+}
+
 .local-pause-overlay {
     position: absolute;
     inset: 0;
@@ -1272,6 +1335,43 @@ body.viewer-page.keyboard-open .chat-messages {
     padding: 28px 24px 64px;
 }
 
+.queue-page-main {
+    max-width: 620px;
+    margin: 0 auto;
+    padding: 48px 20px 64px;
+}
+
+.queue-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 28px 26px;
+    background: var(--panel);
+    border: 1px solid var(--border-soft);
+    border-radius: var(--radius);
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.3);
+}
+
+.queue-card h2 {
+    margin: 0;
+    font-size: 27px;
+    letter-spacing: -0.02em;
+}
+
+.queue-card p {
+    margin: 0;
+}
+
+.queue-reason {
+    font-size: 16px;
+    line-height: 1.5;
+    color: #f2f2f6;
+}
+
+.queue-actions {
+    margin: 8px 0 4px;
+}
+
 .page-head {
     display: flex;
     align-items: flex-end;
@@ -1423,6 +1523,32 @@ body.viewer-page.keyboard-open .chat-messages {
     font-size: 17px;
     font-weight: 700;
     color: #fff;
+}
+
+.icon-sprite {
+    display: none;
+}
+
+.movie-meta-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.meta-icon {
+    width: 14px;
+    height: 14px;
+    flex: 0 0 auto;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    opacity: 0.9;
+}
+
+.schedule-queue-upcoming {
+    margin-bottom: 20px;
 }
 
 .movie-card-body .btn {
@@ -1687,6 +1813,23 @@ body.viewer-page.keyboard-open .chat-messages {
 
 .checkbox-field input {
     margin-top: 1px;
+}
+
+.ad-toggle-field {
+    padding-top: 0;
+    margin-bottom: 6px;
+}
+
+.ad-order-line {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.ad-order-line .btn-small {
+    padding: 3px 8px;
+    min-width: 30px;
 }
 
 .upload-progress {

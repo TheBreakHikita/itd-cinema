@@ -18,6 +18,7 @@ function createApp({
     screenings,
     playback,
     presence,
+    streamSlots = null,
     restrictions,
     bus,
     afisha,
@@ -65,7 +66,7 @@ function createApp({
                     scriptSrc: ["'self'"],
                     scriptSrcAttr: ["'none'"],
                     styleSrc: ["'self'", "'unsafe-inline'"],
-                    imgSrc: ["'self'", 'data:', ...allowedOrigins.filter((o) => /^https?:\/\//.test(o))],
+                    imgSrc: ["'self'", 'data:', 'blob:', ...allowedOrigins.filter((o) => /^https?:\/\//.test(o))],
                     mediaSrc: ["'self'", ...allowedOrigins.filter((o) => /^https?:\/\//.test(o))],
                     connectSrc: ["'self'", 'ws:', 'wss:', ...allowedOrigins.filter((o) => /^https?:\/\//.test(o))],
                     fontSrc: ["'self'"],
@@ -94,7 +95,7 @@ function createApp({
     });
 
     app.use('/api/encoder', createEncoderRouter({ config, encoders }));
-    app.use('/api', createPublicRouter({ db, playback, screenings, auth, restrictions, afisha }));
+    app.use('/api', createPublicRouter({ db, playback, screenings, auth, restrictions, afisha, streamSlots }));
     app.use(
         '/api/admin',
         createAdminRouter({
@@ -152,6 +153,10 @@ function createApp({
     });
     app.get(['/schedule', '/schedule.html'], (req, res) => {
         res.sendFile(path.join(config.publicDir, 'schedule.html'));
+    });
+    app.get(['/queue', '/queue.html'], (req, res) => {
+        res.set('Cache-Control', 'no-store');
+        res.sendFile(path.join(config.publicDir, 'queue.html'));
     });
 
     app.use(

@@ -26,6 +26,7 @@
     let scheduleItems = [];
     let queueItems = [];
     let afishaPosters = [];
+    let playbackActive = false;
     let loading = false;
 
     function showBan(details) {
@@ -39,7 +40,26 @@
         banOverlay.classList.add('hidden');
     }
 
-    function makeCard(item, { compact = false, queued = false } = {}) {
+    function makeIcon(id) {
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('class', 'meta-icon');
+        svg.setAttribute('aria-hidden', 'true');
+        svg.setAttribute('focusable', 'false');
+        const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+        use.setAttribute('href', `#${id}`);
+        svg.appendChild(use);
+        return svg;
+    }
+
+    function makeMetaItem(iconId, text) {
+        const span = document.createElement('span');
+        span.className = 'movie-meta-item';
+        if (iconId) span.appendChild(makeIcon(iconId));
+        span.appendChild(document.createTextNode(text));
+        return span;
+    }
+
+    function makeCard(item, { compact = false, queued = false, idleQueue = false, queueNumber = null } = {}) {
         const card = document.createElement('article');
         card.className = `movie-card${item.status === 'playing' ? ' movie-card-live' : ''}${compact ? ' movie-card-compact' : ''}${queued ? ' movie-card-queue' : ''}`;
 
@@ -86,22 +106,26 @@
         if (queued) {
             const label = document.createElement('span');
             label.className = 'queue-after-label';
-            label.textContent = item.queueAfterId
-                ? `После «${item.queueAfterTitle || 'сеанса'}»`
-                : (item.queuePosition && item.queuePosition > 1 ? 'Следующий в очереди' : 'После текущего фильма');
+            if (idleQueue) {
+                label.textContent = `Очередь ${queueNumber || 1}`;
+            } else {
+                label.textContent = item.queueAfterId
+                    ? `После «${item.queueAfterTitle || 'сеанса'}»`
+                    : item.queuePosition && item.queuePosition > 1
+                      ? 'Следующий в очереди'
+                      : 'После текущего фильма';
+            }
             meta.appendChild(label);
         } else {
             const time = document.createElement('span');
             time.className = 'movie-time';
             time.textContent = formatTime(item.startsAt, settings.timezone);
             meta.appendChild(time);
-            const date = document.createElement('span');
-            date.textContent = formatDateLabel(item.startsAt, settings.timezone);
+            const date = makeMetaItem('icon-calendar', formatDateLabel(item.startsAt, settings.timezone));
             meta.appendChild(date);
         }
         if (item.durationSec) {
-            const duration = document.createElement('span');
-            duration.textContent = formatDuration(item.durationSec);
+            const duration = makeMetaItem('icon-clock', formatDuration(item.durationSec));
             meta.appendChild(duration);
         }
         body.appendChild(meta);
@@ -158,6 +182,7 @@
         const timezone = settings.timezone;
         const now = Date.now();
         const live = scheduleItems.filter((i) => i.status === 'playing');
+        const showActive = playbackActive || live.length > 0;
         const upcoming = scheduleItems.filter((i) => i.status === 'scheduled');
         const past = scheduleItems
             .filter((i) => i.status === 'completed' && !i.hiddenFromPublic && now - i.startsAt < 24 * 60 * 60 * 1000)
@@ -199,7 +224,7 @@
             list.appendChild(section);
         }
 
-        if (queueItems.length) {
+        if (showActive && queueItems.length) {
             const section = document.createElement('section');
             section.className = 'schedule-section schedule-section-queue';
             const heading = document.createElement('h3');
@@ -213,33 +238,46 @@
             list.appendChild(section);
         }
 
-        if (upcoming.length) {
-            const groups = new Map();
-            for (const item of upcoming) {
-                const key = formatDateKey(item.startsAt, timezone);
-                if (!groups.has(key)) groups.set(key, []);
-                groups.get(key).push(item);
-            }
-            const sortedKeys = Array.from(groups.keys()).sort();
+        const idleQueue = showActive ? [] : queueItems;
+        if (upcoming.length || idleQueue.length) {
             const section = document.createElement('section');
             section.className = 'schedule-section';
             const heading = document.createElement('h3');
             heading.className = 'schedule-section-title';
             heading.textContent = 'Ближайшие сеансы';
             section.appendChild(heading);
-            for (const key of sortedKeys) {
-                const items = groups.get(key).sort((a, b) => a.startsAt - b.startsAt);
-                const day = document.createElement('div');
-                day.className = 'schedule-day';
-                const dayTitle = document.createElement('h4');
-                dayTitle.className = 'schedule-day-title';
-                dayTitle.textContent = formatDateLabel(items[0].startsAt, timezone);
-                day.appendChild(dayTitle);
-                const grid = document.createElement('div');
-                grid.className = 'schedule-grid';
-                items.forEach((item) => grid.appendChild(makeCard(item)));
-                day.appendChild(grid);
-                section.appendChild(day);
+            if (idleQueue.length) {
+                const queueGrid = document.createElement('div');
+                queueGrid.className = 'schedule-grid schedule-queue-upcoming';
+                idleQueue.forEach((item, index) =>
+                    queueGrid.appendChild(
+                        makeCard(item, { queued: true, idleQueue: true, queueNumber: index + 1 })
+                    )
+                );
+                section.appendChild(queueGrid);
+            }
+            if (upcoming.length) {
+                const groups = new Map();
+                for (const item of upcoming) {
+                    const key = formatDateKey(item.startsAt, timezone);
+                    if (!groups.has(key)) groups.set(key, []);
+                    groups.get(key).push(item);
+                }
+                const sortedKeys = Array.from(groups.keys()).sort();
+                for (const key of sortedKeys) {
+                    const items = groups.get(key).sort((a, b) => a.startsAt - b.startsAt);
+                    const day = document.createElement('div');
+                    day.className = 'schedule-day';
+                    const dayTitle = document.createElement('h4');
+                    dayTitle.className = 'schedule-day-title';
+                    dayTitle.textContent = formatDateLabel(items[0].startsAt, timezone);
+                    day.appendChild(dayTitle);
+                    const grid = document.createElement('div');
+                    grid.className = 'schedule-grid';
+                    items.forEach((item) => grid.appendChild(makeCard(item)));
+                    day.appendChild(grid);
+                    section.appendChild(day);
+                }
             }
             list.appendChild(section);
         }
@@ -267,6 +305,7 @@
             scheduleItems = data.items || [];
             queueItems = data.queue || [];
             afishaPosters = data.posters || [];
+            playbackActive = Boolean(data.playbackActive);
             if (data.timezone) settings.timezone = data.timezone;
             hideBan();
             render();
@@ -308,8 +347,11 @@
             showBan({ reason: data.reason, expiresAt: data.expiresAt });
         }
     });
-    socket.on('playback:state', () => {
-        // Статус "идет сейчас" меняется вместе с schedule:changed от сервера.
+    socket.on('playback:state', (snapshot) => {
+        const nextActive = Boolean(snapshot && snapshot.active);
+        if (nextActive === playbackActive) return;
+        playbackActive = nextActive;
+        render();
     });
 
     function applySettings() {

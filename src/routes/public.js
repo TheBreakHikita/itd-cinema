@@ -1,9 +1,9 @@
 const express = require('express');
-const { getPublicSettings } = require('../settings');
+const { getPublicSettings, getSettings } = require('../settings');
 const { listChatMessagesPage, CHAT_PAGE_DEFAULT, CHAT_PAGE_MAX } = require('../chat');
 const { getRequestIp } = require('../ip');
 
-function createPublicRouter({ db, playback, screenings, auth, restrictions, afisha }) {
+function createPublicRouter({ db, playback, screenings, auth, restrictions, afisha, streamSlots = null }) {
     const router = express.Router();
 
     router.use((req, res, next) => {
@@ -95,12 +95,33 @@ function createPublicRouter({ db, playback, screenings, auth, restrictions, afis
         return res.json(page);
     });
 
+    router.get('/public/stream/status', (req, res) => {
+        const now = Date.now();
+        const settings = getSettings(db);
+        const isAdmin = Boolean(auth && auth.getAdminFromRequest(req));
+        const ip = getRequestIp(req);
+        const status = streamSlots
+            ? streamSlots.statusFor(ip, isAdmin, settings)
+            : {
+                  allowed: true,
+                  reason: null,
+                  viewers: 0,
+                  viewerLimit: Math.max(0, Number(settings.viewerLimit) || 0),
+                  ipViewers: 0,
+                  ipViewerLimit: Math.max(0, Number(settings.ipViewerLimit) || 0)
+              };
+        res.set('Cache-Control', 'no-store');
+        res.json({ serverTimeMs: now, ...status });
+    });
+
     router.get('/public/schedule', (req, res) => {
         const now = Date.now();
         const settings = getPublicSettings(db);
+        const snapshot = playback.getSnapshot(now);
         res.json({
             serverTimeMs: now,
             timezone: settings.timezone,
+            playbackActive: Boolean(snapshot && snapshot.active),
             items: screenings.listPublic(now),
             queue: screenings.listPublicQueue ? screenings.listPublicQueue(now) : [],
             posters: afisha ? afisha.listPosters() : []

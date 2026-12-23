@@ -12,6 +12,8 @@ const {
     mediaFieldsSchema,
     uploadInitSchema,
     mediaPatchSchema,
+    adPatchSchema,
+    adOrderSchema,
     youtubeSchema,
     afishaPosterCreateSchema,
     afishaPosterPatchSchema,
@@ -30,6 +32,7 @@ const {
     formatZodError
 } = require('../util/validation');
 const { extractExtension } = require('../media');
+const { updateAd, reorderAds, getAdRow } = require('../ads');
 const { MAX_POSTER_IMAGE_BYTES } = require('../afisha');
 const { getRequestIp } = require('../ip');
 const { listChatMessages, deleteChatMessage, clearChatMessages } = require('../chat');
@@ -378,6 +381,7 @@ function createAdminRouter({
             restrictions: restrictions.listActive(now),
             media: media.listMedia(),
             intros: media.listIntros ? media.listIntros() : [],
+            ads: media.listAds ? media.listAds() : [],
             storage: {
                 totalBytes: usage ? usage.totalBytes : null,
                 freeBytes: usage ? usage.freeBytes : null,
@@ -512,7 +516,11 @@ function createAdminRouter({
                     fields: {
                         title: parsed.data.title || '',
                         genre: parsed.data.genre || '',
-                        description: parsed.data.description || ''
+                        description: parsed.data.description || '',
+                        emoji: parsed.data.emoji || '',
+                        nickname: parsed.data.nickname || '',
+                        linkUrl: parsed.data.linkUrl || '',
+                        remotePriority: Boolean(parsed.data.remotePriority)
                     },
                     sizeBytes: file.size
                 });
@@ -539,7 +547,8 @@ function createAdminRouter({
             if (!parsed.success) {
                 throw new HttpError(400, 'VALIDATION_ERROR', formatZodError(parsed.error));
             }
-            const { name, size, kind, title, genre, description } = parsed.data;
+            const { name, size, kind, title, genre, description, emoji, nickname, linkUrl, remotePriority } =
+                parsed.data;
             const originalName = decodeOriginalName(name);
             const extension = extractExtension(originalName);
             if (!extension) {
@@ -562,7 +571,11 @@ function createAdminRouter({
                 fields: {
                     title: title || '',
                     genre: genre || '',
-                    description: description || ''
+                    description: description || '',
+                    emoji: emoji || '',
+                    nickname: nickname || '',
+                    linkUrl: linkUrl || '',
+                    remotePriority: Boolean(remotePriority)
                 },
                 createdAt: Date.now()
             };
@@ -761,6 +774,36 @@ function createAdminRouter({
             bus.emit('admin:refresh');
             bus.emit('schedule:changed');
             res.json({ ok: true });
+        })
+    );
+
+    // --- Реклама перед показом ---
+    router.patch(
+        '/ads/order',
+        asyncHandler(async (req, res) => {
+            const parsed = adOrderSchema.safeParse(req.body || {});
+            if (!parsed.success) {
+                throw new HttpError(400, 'VALIDATION_ERROR', formatZodError(parsed.error));
+            }
+            reorderAds(db, parsed.data.ids);
+            bus.emit('admin:refresh');
+            res.json({ ads: media.listAds ? media.listAds() : [] });
+        })
+    );
+
+    router.patch(
+        '/ads/:id',
+        asyncHandler(async (req, res) => {
+            const id = parseId(req.params.id, 'Идентификатор рекламы');
+            const parsed = adPatchSchema.safeParse(req.body || {});
+            if (!parsed.success) {
+                throw new HttpError(400, 'VALIDATION_ERROR', formatZodError(parsed.error));
+            }
+            if (!getAdRow(db, id)) throw new HttpError(404, 'AD_NOT_FOUND', 'Реклама не найдена');
+            updateAd(db, id, parsed.data);
+            bus.emit('admin:refresh');
+            const ads = media.listAds ? media.listAds() : [];
+            res.json({ item: ads.find((ad) => ad.adId === id) || null, ads });
         })
     );
 

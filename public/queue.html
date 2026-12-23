@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#121212">
+    <title>Очередь в зал — ИТД Cinema</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <script src="/config.js"></script>
+    <script src="/js/boot.js"></script>
+    <link rel="stylesheet" href="/style.css?v=20261223-3">
+    <script src="/js/common.js?v=20261223-3" defer></script>
+    <script src="/js/queue.js?v=20261223-3" defer></script>
+</head>
+<body class="schedule-page queue-page">
+    <header class="topbar">
+        <h1 class="brand">
+            <svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#0a84ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>
+            <span id="site-title">ИТД Cinema</span>
+        </h1>
+        <nav class="topbar-actions">
+            <a href="/schedule" class="btn btn-secondary" aria-label="Афиша сеансов">
+                <span class="label-long">Афиша сеансов</span>
+                <span class="label-short">Афиша</span>
+            </a>
+        </nav>
+    </header>
+
+    <div id="ban-overlay" class="restriction-overlay hidden" role="alertdialog" aria-modal="true" aria-labelledby="ban-title">
+        <div class="restriction-box">
+            <div class="restriction-icon" aria-hidden="true">⛔</div>
+            <h2 id="ban-title">Доступ ограничен</h2>
+            <p class="muted">Администратор заблокировал доступ к кинотеатру с вашего IP-адреса.</p>
+            <p id="ban-reason" class="restriction-reason"></p>
+            <p id="ban-until" class="muted"></p>
+            <button id="ban-refresh-btn" class="btn btn-primary btn-block" type="button">Проверить снова</button>
+        </div>
+    </div>
+
+    <main class="queue-page-main">
+        <section class="queue-card">
+            <span class="eyebrow">Зал временно заполнен</span>
+            <h2>Очередь в зал</h2>
+            <p id="queue-reason" class="queue-reason">Проверяем свободные места…</p>
+            <p id="queue-counts" class="muted small"></p>
+            <p id="queue-status" class="muted small" role="status" aria-live="polite"></p>
+            <div class="button-row queue-actions">
+                <button id="queue-check-btn" class="btn btn-primary" type="button">Проверить снова</button>
+                <a href="/schedule" class="btn btn-ghost">Открыть афишу</a>
+            </div>
+            <p class="muted small">Видео на этой странице не загружается. Когда место освободится, страница сама откроет зал.</p>
+        </section>
+    </main>
+</body>
+</html>

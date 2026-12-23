@@ -14,7 +14,7 @@ function banPayload(ban, now) {
     };
 }
 
-function attachRealtime({ server, db, config, auth, presence, restrictions, bus }) {
+function attachRealtime({ server, db, config, auth, presence, restrictions, bus, streamSlots }) {
     const allowedOrigins = Array.isArray(config.allowedOrigins) ? config.allowedOrigins : [config.publicOrigin];
     const io = new Server(server, {
         serveClient: true,
@@ -85,6 +85,59 @@ function attachRealtime({ server, db, config, auth, presence, restrictions, bus 
         socket.on('clock:sync', (arg, maybeCb) => {
             const cb = typeof arg === 'function' ? arg : maybeCb;
             if (typeof cb === 'function') cb({ serverTime: Date.now() });
+        });
+
+        socket.on('stream:acquire', (payload, ack) => {
+            const respond = typeof ack === 'function' ? ack : () => {};
+            if (!streamSlots) {
+                respond({ ok: true });
+                return;
+            }
+            const now = Date.now();
+            if (!socket.data.admin) {
+                const ban = restrictions.getActiveBan(socket.data.ip, now);
+                if (ban) {
+                    respond({ ok: false, code: 'IP_BANNED', error: banPayload(ban, now).message, ...banPayload(ban, now) });
+                    return;
+                }
+            }
+            const settings = getSettings(db);
+            const result = streamSlots.acquire({
+                socketId: socket.id,
+                ip: socket.data.ip || getSocketIp(socket),
+                isAdmin: Boolean(socket.data.admin),
+                settings,
+                now
+            });
+            if (result.ok) {
+                respond({
+                    ok: true,
+                    viewers: result.viewers,
+                    viewerLimit: result.viewerLimit,
+                    ipViewers: result.ipViewers,
+                    ipViewerLimit: result.ipViewerLimit
+                });
+                return;
+            }
+            const message =
+                result.code === 'VIEWER_LIMIT'
+                    ? 'Зал заполнен. Вы отправлены в очередь.'
+                    : 'С вашего IP уже открыто слишком много трансляций.';
+            respond({
+                ok: false,
+                code: result.code || 'VIEWER_LIMIT',
+                error: message,
+                viewers: result.viewers,
+                viewerLimit: result.viewerLimit,
+                ipViewers: result.ipViewers,
+                ipViewerLimit: result.ipViewerLimit
+            });
+        });
+
+        socket.on('stream:release', (payload, ack) => {
+            const respond = typeof ack === 'function' ? ack : () => {};
+            if (streamSlots) streamSlots.release(socket.id);
+            respond({ ok: true });
         });
 
         socket.on('user:join', (payload, ack) => {
@@ -170,6 +223,7 @@ function attachRealtime({ server, db, config, auth, presence, restrictions, bus 
         });
 
         socket.on('disconnect', () => {
+            if (streamSlots) streamSlots.release(socket.id);
             if (socket.data.nickname) {
                 presence.remove(socket.id);
                 emitUsers();
@@ -184,6 +238,14 @@ function attachRealtime({ server, db, config, auth, presence, restrictions, bus 
         io.emit('schedule:changed');
     });
     bus.on('settings:changed', () => {
+        if (streamSlots) {
+            const settings = getSettings(db);
+            const revoked = streamSlots.enforce(settings);
+            for (const item of revoked) {
+                const target = io.sockets.sockets.get(item.socketId);
+                if (target) target.emit('stream:revoked', { ...item, code: item.reason });
+            }
+        }
         const pub = getPublicSettings(db);
         io.emit('settings:updated', pub);
         io.emit('chat:status', { enabled: pub.chatEnabled, slowModeSec: pub.chatSlowModeSec });

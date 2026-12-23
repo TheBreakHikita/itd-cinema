@@ -177,6 +177,7 @@ test('render.js: статика, /config.js, CSP и healthz без зависи�
         assert.equal(index.status, 200);
         assert.match(index.body, /ИТД Cinema/);
         assert.match(String(index.headers['content-security-policy']), /connect-src 'self' ws: wss:/);
+        assert.match(String(index.headers['content-security-policy']), /img-src [^;]*blob:/);
         assert.ok(String(index.headers['content-security-policy']).includes(VPS_ORIGIN));
 
         const admin = await httpGet(`${base}/admin`);
@@ -187,6 +188,11 @@ test('render.js: статика, /config.js, CSP и healthz без зависи�
         const schedule = await httpGet(`${base}/schedule`);
         assert.equal(schedule.status, 200);
         assert.match(schedule.body, /Афиша сеансов/);
+
+        const queue = await httpGet(`${base}/queue`);
+        assert.equal(queue.status, 200);
+        assert.match(queue.body, /Очередь в зал/);
+        assert.equal(queue.headers['cache-control'], 'no-store');
 
         const socketClient = await httpGet(`${base}/js/socket.io.min.js`);
         assert.equal(socketClient.status, 200);

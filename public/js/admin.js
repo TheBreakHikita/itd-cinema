@@ -60,6 +60,7 @@
     const uploadTitle = $('#upload-title');
     const uploadGenre = $('#upload-genre');
     const uploadDescription = $('#upload-description');
+    const uploadRemotePriority = $('#upload-remote-priority');
     const uploadBtn = $('#upload-btn');
     const uploadProgress = $('#upload-progress');
     const uploadBar = $('#upload-bar');
@@ -82,6 +83,7 @@
     const introForm = $('#intro-upload-form');
     const introFile = $('#intro-file');
     const introTitle = $('#intro-title');
+    const introRemotePriority = $('#intro-remote-priority');
     const introBtn = $('#intro-upload-btn');
     const introProgress = $('#intro-progress');
     const introBar = $('#intro-bar');
@@ -90,6 +92,31 @@
     const introList = $('#intro-list');
     const introSelectedLabel = $('#intro-selected-label');
     const introClearBtn = $('#intro-clear-btn');
+
+    const adForm = $('#ad-upload-form');
+    const adFile = $('#ad-file');
+    const adTitle = $('#ad-title');
+    const adEmoji = $('#ad-emoji');
+    const adNickname = $('#ad-nickname');
+    const adLink = $('#ad-link');
+    const adRemotePriority = $('#ad-remote-priority');
+    const adBtn = $('#ad-upload-btn');
+    const adProgress = $('#ad-progress');
+    const adBar = $('#ad-bar');
+    const adProgressText = $('#ad-progress-text');
+    const adCancelBtn = $('#ad-cancel-btn');
+    const adsList = $('#ads-list');
+    const adsSelectedLabel = $('#ads-selected-label');
+    const adEditModal = $('#ad-edit-modal');
+    const adEditForm = $('#ad-edit-form');
+    const adEditId = $('#ad-edit-id');
+    const adEditTarget = $('#ad-edit-target');
+    const adEditEmoji = $('#ad-edit-emoji');
+    const adEditNickname = $('#ad-edit-nickname');
+    const adEditLink = $('#ad-edit-link');
+    const adEditEnabled = $('#ad-edit-enabled');
+    const adEditModalClose = $('#ad-edit-modal-close');
+    const adEditCancel = $('#ad-edit-cancel');
 
     const editModal = $('#edit-modal');
     const editForm = $('#edit-form');
@@ -170,6 +197,8 @@
     const hallNameInput = $('#hall-name-input');
     const timezoneSelect = $('#timezone-select');
     const autoGraceInput = $('#auto-grace-input');
+    const viewerLimitInput = $('#viewer-limit-input');
+    const ipViewerLimitInput = $('#ip-viewer-limit-input');
     const externalEncodingEnabled = $('#external-encoding-enabled');
     const pairingCodeBtn = $('#pairing-code-btn');
     const pairingCodeBox = $('#pairing-code-box');
@@ -349,6 +378,7 @@
         renderRestrictions();
         renderStorage();
         renderIntros();
+        renderAds();
         renderMedia();
         renderScreenings();
         renderQueue();
@@ -596,15 +626,19 @@
             seekRange.value = '0';
             return;
         }
-        liveStateBadge.textContent = snap.isPlaying ? 'Идёт показ' : 'Пауза';
+        liveStateBadge.textContent = snap.phase === 'ad' ? (snap.isPlaying ? 'Реклама' : 'Пауза') : snap.isPlaying ? 'Идёт показ' : 'Пауза';
         liveStateBadge.className = `badge ${snap.isPlaying ? 'badge-live' : 'badge-paused'}`;
+        const isAd = snap.phase === 'ad';
         const isIntro = snap.phase === 'intro';
-        liveTitle.textContent = isIntro ? 'Вступление' : snap.media ? snap.media.title : 'Фильм';
+        liveTitle.textContent = isAd ? 'Реклама' : isIntro ? 'Вступление' : snap.media ? snap.media.title : 'Фильм';
         const meta = [];
-        if (isIntro && snap.media) {
+        if ((isAd || isIntro) && snap.media) {
             meta.push(`Перед фильмом «${snap.media.title}»`);
         } else if (snap.media && snap.media.genre) {
             meta.push(snap.media.genre);
+        }
+        if (isAd && snap.ad && snap.ad.total > 1) {
+            meta.push(`Ролик ${snap.ad.position} из ${snap.ad.total}`);
         }
         meta.push(`Длительность ${formatDuration(snap.durationSec)}`);
         if (snap.screeningId) meta.push(`Сеанс #${snap.screeningId}`);
@@ -1220,6 +1254,295 @@
         }
     });
 
+    // --- Реклама перед показом ---
+    function openAdEditModal(item) {
+        adEditId.value = String(item.adId);
+        adEditTarget.textContent = item.title;
+        adEditEmoji.value = item.emoji || '';
+        adEditNickname.value = item.nickname || '';
+        adEditLink.value = item.linkUrl || '';
+        adEditEnabled.checked = Boolean(item.enabled);
+        adEditModal.classList.remove('hidden');
+        adEditEmoji.focus();
+    }
+
+    function closeAdEditModal() {
+        adEditModal.classList.add('hidden');
+    }
+
+    function renderAds() {
+        if (!adsList) return;
+        const items = state.ads || [];
+        const selected = items.filter((item) => item.enabled && item.status === 'ready');
+        adsSelectedLabel.textContent = selected.length
+            ? `В показе: ${selected.length} из ${items.length}`
+            : 'Реклама перед показом не выбрана';
+        adsList.textContent = '';
+        if (!items.length) {
+            adsList.appendChild(emptyRow(4, 'Рекламные ролики ещё не загружены.'));
+            return;
+        }
+        items.forEach((item, index) => {
+            const tr = document.createElement('tr');
+            tr.dataset.adId = String(item.adId);
+            tr.dataset.mediaId = String(item.id);
+
+            const tdFilm = document.createElement('td');
+            tdFilm.dataset.label = 'Реклама';
+            const filmWrap = makeEl('div', 'media-film');
+            const poster = makeEl('div', 'media-poster');
+            if (item.posterUrl) {
+                const img = document.createElement('img');
+                img.src = assetUrl(item.posterUrl);
+                img.alt = '';
+                img.loading = 'lazy';
+                poster.appendChild(img);
+            } else {
+                poster.textContent = 'ИТД';
+            }
+            const filmText = makeEl('div', 'media-film-text');
+            const titleLine = makeEl('div', 'intro-title-line');
+            titleLine.appendChild(makeEl('strong', '', item.title));
+            if (item.enabled && item.status === 'ready') {
+                titleLine.appendChild(makeEl('span', 'badge badge-live', 'В показе'));
+            }
+            if (item.remotePriority) {
+                titleLine.appendChild(makeEl('span', 'badge badge-scheduled', 'ПК в приоритете'));
+            }
+            filmText.appendChild(titleLine);
+            const metaParts = [];
+            if (item.emoji) metaParts.push(item.emoji);
+            if (item.nickname) metaParts.push(item.nickname);
+            if (item.linkUrl) metaParts.push(item.linkUrl);
+            if (metaParts.length) {
+                const meta = makeEl('span', 'muted small source-info', metaParts.join(' · '));
+                meta.title = metaParts.join(' · ');
+                filmText.appendChild(meta);
+            }
+            if (item.originalName) {
+                const info = makeEl('span', 'muted small source-info', item.originalName);
+                info.title = item.originalName;
+                filmText.appendChild(info);
+            }
+            filmWrap.append(poster, filmText);
+            tdFilm.appendChild(filmWrap);
+
+            const tdShow = document.createElement('td');
+            tdShow.dataset.label = 'Показ';
+            const toggleLabel = makeEl('label', 'checkbox-field ad-toggle-field');
+            const toggle = document.createElement('input');
+            toggle.type = 'checkbox';
+            toggle.checked = Boolean(item.enabled);
+            toggle.dataset.action = 'toggle-ad';
+            toggle.dataset.id = String(item.adId);
+            toggleLabel.append(toggle, makeEl('span', '', 'Показывать'));
+            tdShow.appendChild(toggleLabel);
+            const orderLine = makeEl('div', 'ad-order-line');
+            orderLine.appendChild(makeEl('span', 'muted small', `Порядок: ${index + 1}`));
+            orderLine.appendChild(
+                makeButton('↑', {
+                    action: 'ad-up',
+                    id: item.adId,
+                    className: 'btn btn-ghost btn-small',
+                    disabled: index === 0,
+                    title: 'Выше'
+                })
+            );
+            orderLine.appendChild(
+                makeButton('↓', {
+                    action: 'ad-down',
+                    id: item.adId,
+                    className: 'btn btn-ghost btn-small',
+                    disabled: index === items.length - 1,
+                    title: 'Ниже'
+                })
+            );
+            tdShow.appendChild(orderLine);
+
+            const tdStatus = document.createElement('td');
+            tdStatus.dataset.label = 'Статус';
+            tdStatus.appendChild(makeBadge(statusLabel(item.status), item.status));
+            if (item.status === 'queued' || item.status === 'processing') {
+                const progressWrap = makeEl('div', 'media-progress');
+                const bar = makeEl('div', 'progress-bar');
+                const fill = makeEl('div', 'progress-fill');
+                fill.style.width = `${Math.max(0, Math.min(100, Number(item.progress) || 0))}%`;
+                bar.appendChild(fill);
+                progressWrap.appendChild(bar);
+                progressWrap.appendChild(makeEl('span', 'muted small', `${Number(item.progress) || 0}%`));
+                tdStatus.appendChild(progressWrap);
+                if (item.status === 'processing' && item.encodeState) {
+                    let encoderText = '';
+                    if (item.encodeState === 'ready') encoderText = 'Ожидает кодирования';
+                    else if (item.encoderName) encoderText = `Кодирует: ${item.encoderName}`;
+                    else encoderText = 'Кодирует: VPS';
+                    tdStatus.appendChild(makeEl('div', 'muted small encoder-owner', encoderText));
+                }
+            }
+            if (item.status === 'failed' && item.error) {
+                const err = makeEl('div', 'media-error small', item.error);
+                err.title = item.error;
+                tdStatus.appendChild(err);
+            }
+
+            const tdActions = document.createElement('td');
+            tdActions.dataset.label = 'Действия';
+            const actions = makeEl('div', 'row-actions');
+            actions.appendChild(
+                makeButton('Изменить', {
+                    action: 'ad-edit',
+                    id: item.adId,
+                    className: 'btn btn-secondary btn-small'
+                })
+            );
+            if (item.status === 'failed') {
+                actions.appendChild(makeButton('Повторить', { action: 'retry', id: item.id }));
+            }
+            if (item.status === 'queued' || item.status === 'processing') {
+                actions.appendChild(
+                    makeButton(item.cancelRequested ? 'Отмена…' : 'Отменить загрузку', {
+                        action: 'cancel',
+                        id: item.id,
+                        className: 'btn btn-danger btn-small',
+                        disabled: Boolean(item.cancelRequested)
+                    })
+                );
+            } else {
+                actions.appendChild(
+                    makeButton('Удалить', {
+                        action: 'delete',
+                        id: item.id,
+                        className: 'btn btn-danger btn-small'
+                    })
+                );
+            }
+            tdActions.appendChild(actions);
+
+            tr.append(tdFilm, tdShow, tdStatus, tdActions);
+            adsList.appendChild(tr);
+        });
+    }
+
+    async function moveAd(adId, direction) {
+        const items = (state.ads || []).slice();
+        const index = items.findIndex((item) => item.adId === adId);
+        const target = index + direction;
+        if (index < 0 || target < 0 || target >= items.length) return;
+        const tmp = items[index];
+        items[index] = items[target];
+        items[target] = tmp;
+        try {
+            const data = await api('/api/admin/ads/order', {
+                method: 'PATCH',
+                body: { ids: items.map((item) => item.adId) }
+            });
+            if (state) state.ads = data.ads || items;
+            renderAds();
+            showToast('Порядок рекламы сохранён', 'success');
+            refreshState();
+        } catch (err) {
+            await handleError(err, 'Не удалось изменить порядок рекламы');
+        }
+    }
+
+    adsList.addEventListener('change', async (e) => {
+        const input = e.target.closest('input[data-action="toggle-ad"]');
+        if (!input) return;
+        const adId = Number(input.dataset.id);
+        try {
+            const data = await api(`/api/admin/ads/${adId}`, {
+                method: 'PATCH',
+                body: { enabled: input.checked }
+            });
+            if (state) state.ads = data.ads || state.ads;
+            renderAds();
+            showToast(input.checked ? 'Реклама включена в показ' : 'Реклама скрыта', 'success');
+            refreshState();
+        } catch (err) {
+            input.checked = !input.checked;
+            await handleError(err, 'Не удалось изменить показ рекламы');
+        }
+    });
+
+    adsList.addEventListener('click', async (e) => {
+        const btn = e.target.closest('button[data-action]');
+        if (!btn) return;
+        const action = btn.dataset.action;
+        if (action === 'ad-up' || action === 'ad-down') {
+            await moveAd(Number(btn.dataset.id), action === 'ad-up' ? -1 : 1);
+            return;
+        }
+        const id = Number(btn.dataset.id);
+        const itemByMedia = (state.ads || []).find((m) => m.id === id);
+        const itemByAd = (state.ads || []).find((m) => m.adId === id);
+        const item = action === 'ad-edit' ? itemByAd : itemByMedia;
+        if (!item) return;
+        if (action === 'ad-edit') {
+            openAdEditModal(item);
+        } else if (action === 'retry') {
+            try {
+                await api(`/api/admin/media/${id}/retry`, { method: 'POST' });
+                showToast('Реклама возвращена в очередь обработки', 'success');
+                refreshState();
+            } catch (err) {
+                await handleError(err, 'Не удалось повторить обработку');
+            }
+        } else if (action === 'cancel') {
+            if (!confirm(`Отменить загрузку «${item.title}»? Временные файлы и запись будут удалены.`)) return;
+            try {
+                const result = await api(`/api/admin/media/${id}/cancel`, { method: 'POST' });
+                showToast(
+                    result.removed ? 'Загрузка отменена' : 'Отмена загрузки запрошена, останавливаем обработку…',
+                    'success'
+                );
+                refreshState();
+            } catch (err) {
+                await handleError(err, 'Не удалось отменить загрузку');
+            }
+        } else if (action === 'delete') {
+            if (!confirm(`Удалить рекламу «${item.title}»? Файлы будут удалены с сервера.`)) return;
+            try {
+                await api(`/api/admin/media/${id}`, { method: 'DELETE' });
+                showToast('Реклама удалена', 'success');
+                refreshState();
+            } catch (err) {
+                await handleError(err, 'Не удалось удалить рекламу');
+            }
+        }
+    });
+
+    function closeAdEditOnBackdrop(e) {
+        if (e.target === adEditModal) closeAdEditModal();
+    }
+    adEditModal.addEventListener('click', closeAdEditOnBackdrop);
+    adEditModalClose.addEventListener('click', closeAdEditModal);
+    adEditCancel.addEventListener('click', closeAdEditModal);
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !adEditModal.classList.contains('hidden')) closeAdEditModal();
+    });
+    adEditForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const adId = Number(adEditId.value);
+        try {
+            const data = await api(`/api/admin/ads/${adId}`, {
+                method: 'PATCH',
+                body: {
+                    emoji: adEditEmoji.value.trim(),
+                    nickname: adEditNickname.value.trim(),
+                    linkUrl: adEditLink.value.trim(),
+                    enabled: adEditEnabled.checked
+                }
+            });
+            if (state) state.ads = data.ads || state.ads;
+            closeAdEditModal();
+            renderAds();
+            showToast('Реклама сохранена', 'success');
+            refreshState();
+        } catch (err) {
+            await handleError(err, 'Не удалось сохранить рекламу');
+        }
+    });
+
     // --- Медиатека ---
     function renderMedia() {
         mediaList.textContent = '';
@@ -1247,7 +1570,12 @@
                 poster.textContent = 'ИТД';
             }
             const filmText = makeEl('div', 'media-film-text');
-            filmText.appendChild(makeEl('strong', '', item.title));
+            const titleLine = makeEl('div', 'intro-title-line');
+            titleLine.appendChild(makeEl('strong', '', item.title));
+            if (item.remotePriority) {
+                titleLine.appendChild(makeEl('span', 'badge badge-scheduled', 'ПК в приоритете'));
+            }
+            filmText.appendChild(titleLine);
             if (item.genre) filmText.appendChild(makeEl('span', 'muted small', item.genre));
             if (item.description) {
                 const desc = makeEl('span', 'muted small media-desc', item.description);
@@ -1520,6 +1848,12 @@
         introProgressText.textContent = 'Отмена загрузки…';
     });
 
+    adCancelBtn.addEventListener('click', () => {
+        if (!cancelActiveUpload()) return;
+        adCancelBtn.disabled = true;
+        adProgressText.textContent = 'Отмена загрузки…';
+    });
+
     uploadForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         if (uploadBtn.disabled) return;
@@ -1536,7 +1870,8 @@
             kind: 'movie',
             title: uploadTitle.value.trim(),
             genre: uploadGenre.value.trim(),
-            description: uploadDescription.value.trim()
+            description: uploadDescription.value.trim(),
+            remotePriority: Boolean(uploadRemotePriority && uploadRemotePriority.checked)
         };
 
         uploadBtn.disabled = true;
@@ -1593,7 +1928,8 @@
         }
         const fields = {
             kind: 'intro',
-            title: introTitle.value.trim()
+            title: introTitle.value.trim(),
+            remotePriority: Boolean(introRemotePriority && introRemotePriority.checked)
         };
 
         introBtn.disabled = true;
@@ -1633,6 +1969,67 @@
             }
         } finally {
             introBtn.disabled = false;
+        }
+    });
+
+    adForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (adBtn.disabled) return;
+        if (activeUploadXhr || activeUploadId) {
+            showToast('Дождитесь окончания текущей загрузки', 'error');
+            return;
+        }
+        const file = adFile.files && adFile.files[0];
+        if (!file) {
+            showToast('Выберите видеофайл рекламы', 'error');
+            return;
+        }
+        const fields = {
+            kind: 'ad',
+            title: adTitle.value.trim(),
+            emoji: adEmoji.value.trim(),
+            nickname: adNickname.value.trim(),
+            linkUrl: adLink.value.trim(),
+            remotePriority: Boolean(adRemotePriority && adRemotePriority.checked)
+        };
+
+        adBtn.disabled = true;
+        adCancelBtn.disabled = false;
+        adProgress.classList.remove('hidden');
+        adBar.style.width = '0%';
+        adProgressText.textContent = 'Загрузка файла: 0%';
+
+        const ui = {
+            cancelBtn: adCancelBtn,
+            setText(text) {
+                adProgressText.textContent = text;
+            },
+            setProgress(percent, text) {
+                adBar.style.width = `${percent}%`;
+                adProgressText.textContent = text;
+            }
+        };
+        try {
+            await uploadFileChunked(file, fields, ui);
+            adForm.reset();
+            adProgress.classList.add('hidden');
+            adCancelBtn.disabled = false;
+            showToast('Реклама загружена и добавлена в очередь обработки', 'success');
+            refreshState();
+        } catch (err) {
+            adCancelBtn.disabled = false;
+            adProgress.classList.add('hidden');
+            adBar.style.width = '0%';
+            if (err && err.cancelled) {
+                adProgressText.textContent = 'Загрузка рекламы отменена';
+                showToast('Загрузка рекламы отменена', 'info');
+            } else {
+                const message = (err && err.message) || 'Не удалось загрузить рекламу';
+                adProgressText.textContent = message;
+                await handleError(err, 'Не удалось загрузить рекламу');
+            }
+        } finally {
+            adBtn.disabled = false;
         }
     });
 
@@ -2554,6 +2951,8 @@
         }
         timezoneSelect.value = s.timezone;
         autoGraceInput.value = String(s.autoStartGraceMin);
+        if (viewerLimitInput) viewerLimitInput.value = String(Number(s.viewerLimit) || 0);
+        if (ipViewerLimitInput) ipViewerLimitInput.value = String(Number(s.ipViewerLimit) || 0);
         if (externalEncodingEnabled) externalEncodingEnabled.checked = Boolean(s.externalEncodingEnabled);
         fillChatSettingsForm();
     }
@@ -2635,6 +3034,16 @@
             showToast('Льготный период: целое число от 0 до 240 минут', 'error');
             return;
         }
+        const viewerLimit = Number(viewerLimitInput ? viewerLimitInput.value : 0);
+        if (!Number.isInteger(viewerLimit) || viewerLimit < 0 || viewerLimit > 100000) {
+            showToast('Лимит зрителей: целое число от 0 до 100000', 'error');
+            return;
+        }
+        const ipViewerLimit = Number(ipViewerLimitInput ? ipViewerLimitInput.value : 0);
+        if (!Number.isInteger(ipViewerLimit) || ipViewerLimit < 0 || ipViewerLimit > 1000) {
+            showToast('Лимит с одного IP: целое число от 0 до 1000', 'error');
+            return;
+        }
         try {
             const data = await api('/api/admin/settings', {
                 method: 'PATCH',
@@ -2643,6 +3052,8 @@
                     hallName: hallNameInput.value.trim(),
                     timezone: timezoneSelect.value,
                     autoStartGraceMin: grace,
+                    viewerLimit,
+                    ipViewerLimit,
                     externalEncodingEnabled: externalEncodingEnabled ? externalEncodingEnabled.checked : false
                 }
             });
@@ -2684,7 +3095,7 @@
     // --- Резервное обновление статусов обработки ---
     setInterval(() => {
         if (!authenticated || !state) return;
-        const busy = [...(state.media || []), ...(state.intros || [])].some(
+        const busy = [...(state.media || []), ...(state.intros || []), ...(state.ads || [])].some(
             (m) => m.status === 'queued' || m.status === 'processing'
         );
         if (busy || currentTab === 'settings' || currentTab === 'library') scheduleRefresh(0);

@@ -86,6 +86,7 @@ function loadConfig(env = process.env) {
         encoderHeartbeatMs: Math.max(1000, numberFromEnv(env.ENCODER_HEARTBEAT_MS, 10000)),
         encoderLocalGraceMs: numberFromEnv(env.ENCODER_LOCAL_GRACE_MS, 5000),
         encoderMaxAttempts: Math.max(1, numberFromEnv(env.ENCODER_MAX_ATTEMPTS, 3)),
+        encoderPriorityWaitMs: numberFromEnv(env.ENCODER_PRIORITY_WAIT_MS, 10 * 60 * 1000),
         encoderChunkBytes: Math.max(1024 * 1024, numberFromEnv(env.ENCODER_CHUNK_BYTES, 32 * 1024 * 1024)),
         encoderOnlineWindowMs: Math.max(5000, numberFromEnv(env.ENCODER_ONLINE_WINDOW_MS, 30000)),
         loginWindowMs: 60 * 1000,

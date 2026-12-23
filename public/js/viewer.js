@@ -1,7 +1,18 @@
 (function () {
     'use strict';
 
-    const { $, api, assetUrl, socketIo, formatDuration, createClock, showToast, formatRestrictionUntil, banDetailsFromError } = window.ITD;
+    const {
+        $,
+        api,
+        assetUrl,
+        socketIo,
+        formatDuration,
+        createClock,
+        showToast,
+        formatRestrictionUntil,
+        banDetailsFromError,
+        getAdminToken
+    } = window.ITD;
 
     const siteTitle = $('#site-title');
     const loginOverlay = $('#login-overlay');
@@ -26,6 +37,7 @@
     const roomLoading = $('#room-loading');
     const video = $('#video-player');
     const videoWrap = $('#video-wrap');
+    const adPill = $('#ad-pill');
     const videoIdle = $('#video-idle');
     const autoplayGate = $('#autoplay-gate');
     const videoLoading = $('#video-loading');
@@ -88,6 +100,9 @@
     let emojiSearchTimer = null;
     let joined = false;
     let connectedOnce = false;
+    let slotGranted = false;
+    let entryInProgress = false;
+    let lastPlayback = null;
     let settings = {
         siteTitle: 'ИТД Cinema',
         hallName: 'Большой зал',
@@ -148,6 +163,12 @@
     }
 
     const socket = socketIo();
+    try {
+        const adminToken = getAdminToken();
+        if (adminToken) socket.auth = { token: adminToken };
+    } catch {
+        // ignore storage errors
+    }
     const clock = createClock(socket);
 
     video.controls = false;
@@ -659,6 +680,30 @@
         }, 0);
     }
 
+    function redirectToQueue(reason) {
+        const code = String(reason || '').toUpperCase();
+        const param = code === 'IP_LIMIT' ? 'ip' : 'viewer';
+        slotGranted = false;
+        try {
+            video.pause();
+        } catch {
+            // ignore
+        }
+        try {
+            socket.disconnect();
+        } catch {
+            // ignore
+        }
+        location.replace(`/queue?reason=${param}`);
+    }
+
+    function scheduleAutoJoinRetry(nick) {
+        connBanner.classList.remove('hidden');
+        retryJoinTimer = setTimeout(() => {
+            if (socket.connected && !joined && !banActive && nickname) enterRoom(nickname, { auto: true });
+        }, 2500);
+    }
+
     function enterRoom(nick, { auto = false } = {}) {
         const clean = String(nick || '').trim().slice(0, 32);
         if (!clean) {
@@ -669,42 +714,77 @@
             if (!auto) showLoginOverlay('Нет соединения с сервером. Подождите немного и попробуйте снова.');
             return;
         }
+        if (entryInProgress) return;
         if (retryJoinTimer) {
             clearTimeout(retryJoinTimer);
             retryJoinTimer = null;
         }
-        socket.timeout(6000).emit('user:join', { nickname: clean, emoji: playerEmoji || null }, (err, res) => {
-            if (err || !res || !res.ok) {
-                joined = false;
-                if (res && res.code === 'IP_BANNED') {
-                    showBan({ reason: res.reason, expiresAt: res.expiresAt });
-                    return;
-                }
-                if (auto && err) {
-                    connBanner.classList.remove('hidden');
-                    retryJoinTimer = setTimeout(() => {
-                        if (socket.connected && !joined && !banActive && nickname) enterRoom(nickname, { auto: true });
-                    }, 2500);
-                    return;
-                }
-                const message = (res && res.error) || (err ? 'Сервер не ответил. Попробуйте ещё раз.' : 'Не удалось войти в зал');
+        entryInProgress = true;
+        socket.timeout(6000).emit('stream:acquire', {}, (slotErr, slotRes) => {
+            if (slotErr || !slotRes) {
+                entryInProgress = false;
+                slotGranted = false;
                 if (auto) {
-                    showLoginOverlay(message);
-                } else {
-                    showLoginError(message);
+                    scheduleAutoJoinRetry(clean);
+                    return;
                 }
+                showLoginError(
+                    slotErr ? 'Сервер не ответил. Попробуйте ещё раз.' : 'Не удалось получить место в зале'
+                );
                 return;
             }
-            nickname = res.nickname || clean;
-            const repliedEmoji = res.emoji === undefined ? playerEmoji : res.emoji;
-            playerEmoji = KNOWN_EMOJIS.has(repliedEmoji) ? repliedEmoji : '';
-            localStorage.setItem('sync_cinema_nickname', nickname);
-            persistPlayerEmoji();
-            updateEmojiButton();
-            joined = true;
-            hideLoginError();
-            hideBan();
-            showRoom();
+            if (!slotRes.ok) {
+                entryInProgress = false;
+                slotGranted = false;
+                if (slotRes.code === 'IP_BANNED') {
+                    showBan({ reason: slotRes.reason, expiresAt: slotRes.expiresAt });
+                    return;
+                }
+                if (slotRes.code === 'VIEWER_LIMIT' || slotRes.code === 'IP_LIMIT') {
+                    redirectToQueue(slotRes.code);
+                    return;
+                }
+                const message = slotRes.error || 'Не удалось войти в зал';
+                if (auto) scheduleAutoJoinRetry(clean);
+                else showLoginError(message);
+                return;
+            }
+            slotGranted = true;
+            socket.timeout(6000).emit('user:join', { nickname: clean, emoji: playerEmoji || null }, (err, res) => {
+                entryInProgress = false;
+                if (err || !res || !res.ok) {
+                    slotGranted = false;
+                    socket.emit('stream:release');
+                    joined = false;
+                    if (res && res.code === 'IP_BANNED') {
+                        showBan({ reason: res.reason, expiresAt: res.expiresAt });
+                        return;
+                    }
+                    if (auto && err) {
+                        scheduleAutoJoinRetry(clean);
+                        return;
+                    }
+                    const message =
+                        (res && res.error) || (err ? 'Сервер не ответил. Попробуйте ещё раз.' : 'Не удалось войти в зал');
+                    if (auto) {
+                        showLoginOverlay(message);
+                    } else {
+                        showLoginError(message);
+                    }
+                    return;
+                }
+                nickname = res.nickname || clean;
+                const repliedEmoji = res.emoji === undefined ? playerEmoji : res.emoji;
+                playerEmoji = KNOWN_EMOJIS.has(repliedEmoji) ? repliedEmoji : '';
+                localStorage.setItem('sync_cinema_nickname', nickname);
+                persistPlayerEmoji();
+                updateEmojiButton();
+                joined = true;
+                hideLoginError();
+                hideBan();
+                showRoom();
+                refreshState();
+            });
         });
     }
 
@@ -898,7 +978,7 @@
     }
 
     function tryPlay() {
-        if (localPaused || !desired || !desired.active || !desired.isPlaying) return;
+        if (!slotGranted || localPaused || !desired || !desired.active || !desired.isPlaying) return;
         const promise = video.play();
         if (promise && typeof promise.catch === 'function') {
             promise.catch(() => {
@@ -908,6 +988,7 @@
     }
 
     function syncNow(force = false) {
+        if (!slotGranted) return;
         if (!desired || !desired.active) {
             showLoading(false);
             return;
@@ -1017,6 +1098,62 @@
         else enterFullscreen();
     }
 
+    function isSafeLink(value) {
+        try {
+            const url = new URL(String(value || ''));
+            return url.protocol === 'http:' || url.protocol === 'https:';
+        } catch {
+            return false;
+        }
+    }
+
+    function renderAdPill(ad, visible) {
+        if (!adPill) return;
+        adPill.textContent = '';
+        if (!visible || !ad) {
+            adPill.classList.add('hidden');
+            return;
+        }
+        const emoji = String(ad.emoji || '').trim();
+        const nick = String(ad.nickname || '').trim();
+        const link = String(ad.linkUrl || '').trim();
+        if (!emoji && !nick && !link) {
+            adPill.classList.add('hidden');
+            return;
+        }
+        const clickable = Boolean(link && isSafeLink(link));
+        const node = document.createElement(clickable ? 'a' : 'div');
+        node.className = 'ad-pill-inner';
+        if (clickable) {
+            node.href = link;
+            node.target = '_blank';
+            node.rel = 'noopener noreferrer';
+            node.setAttribute('aria-label', `${emoji} ${nick} — открыть ссылку в новом окне`.trim());
+        }
+        node.addEventListener('click', (e) => e.stopPropagation());
+        node.addEventListener('pointerdown', (e) => e.stopPropagation());
+        if (emoji) {
+            const emojiNode = document.createElement('span');
+            emojiNode.className = 'ad-pill-emoji';
+            emojiNode.textContent = emoji;
+            node.appendChild(emojiNode);
+        }
+        if (nick) {
+            const nickNode = document.createElement('span');
+            nickNode.className = 'ad-pill-nick';
+            nickNode.textContent = nick;
+            node.appendChild(nickNode);
+        }
+        if (clickable) {
+            const linkNode = document.createElement('span');
+            linkNode.className = 'ad-pill-link';
+            linkNode.textContent = 'Открыть';
+            node.appendChild(linkNode);
+        }
+        adPill.appendChild(node);
+        adPill.classList.remove('hidden');
+    }
+
     function applyPlayback(state, { immediate = true } = {}) {
         desired = state;
         if (!state || !state.active) {
@@ -1024,6 +1161,7 @@
             currentMediaId = null;
             hideGate();
             showLoading(false);
+            renderAdPill(null, false);
             videoWrap.classList.remove('is-active');
             if (!video.paused) {
                 try {
@@ -1043,23 +1181,29 @@
         }
 
         const media = state.media || {};
+        const isAd = state.phase === 'ad';
         const isIntro = state.phase === 'intro';
         videoIdle.classList.add('hidden');
         videoWrap.classList.add('is-active');
-        nowTitle.textContent = isIntro ? 'Вступление' : media.title || 'Фильм';
+        renderAdPill(isAd ? state.ad : null, isAd);
+        nowTitle.textContent = isAd ? 'Реклама' : isIntro ? 'Вступление' : media.title || 'Фильм';
         const metaParts = [];
-        if (isIntro) metaParts.push(`Скоро: ${media.title || 'фильм'}`);
+        if (isAd || isIntro) metaParts.push(`Скоро: ${media.title || 'фильм'}`);
         else if (media.genre) metaParts.push(media.genre);
         if (state.durationSec) metaParts.push(formatDuration(state.durationSec));
         metaParts.push(settings.hallName);
         nowMeta.textContent = metaParts.join(' · ');
-        nowStatus.textContent = isIntro
+        nowStatus.textContent = isAd
             ? state.isPlaying
-                ? 'Вступление'
+                ? 'Реклама'
                 : 'Пауза'
-            : state.isPlaying
-              ? 'Идёт показ'
-              : 'Пауза';
+            : isIntro
+              ? state.isPlaying
+                  ? 'Вступление'
+                  : 'Пауза'
+              : state.isPlaying
+                ? 'Идёт показ'
+                : 'Пауза';
         nowStatus.className = `badge ${state.isPlaying ? 'badge-live' : 'badge-paused'}`;
 
         const sameMedia = currentMediaId !== null && currentMediaId === state.mediaId;
@@ -1102,7 +1246,8 @@
                 data.restriction || {},
                 { notify: false, serverTimeMs: Number(data.serverTimeMs) || Date.now() }
             );
-            applyPlayback(data.playback);
+            lastPlayback = data.playback || null;
+            if (slotGranted) applyPlayback(lastPlayback);
             renderChatMessages(data.chat ? data.chat.messages : [], Boolean(data.chat && data.chat.hasMore));
             setChatStatus(Boolean(data.chat && data.chat.enabled), Number(data.chat && data.chat.slowModeSec) || 0);
             roomLoading.classList.add('hidden');
@@ -1145,7 +1290,7 @@
     video.addEventListener('pause', () => {
         updatePlayerControls();
         if (localPaused) return;
-        if (desired && desired.active && desired.isPlaying && !video.ended && !gateVisible) {
+        if (slotGranted && desired && desired.active && desired.isPlaying && !video.ended && !gateVisible) {
             setTimeout(() => {
                 if (!localPaused && desired && desired.active && desired.isPlaying && video.paused) tryPlay();
             }, 250);
@@ -1328,6 +1473,17 @@
 
     socket.on('disconnect', () => {
         joined = false;
+        slotGranted = false;
+        entryInProgress = false;
+        if (!video.paused) {
+            try {
+                video.pause();
+            } catch {
+                // ignore
+            }
+        }
+        hideGate();
+        showLoading(false);
         if (!banActive) connBanner.classList.remove('hidden');
     });
 
@@ -1341,7 +1497,12 @@
     });
 
     socket.on('playback:state', (state) => {
-        applyPlayback(state);
+        lastPlayback = state || null;
+        if (slotGranted) applyPlayback(lastPlayback);
+    });
+
+    socket.on('stream:revoked', (payload) => {
+        redirectToQueue(payload && payload.reason);
     });
 
     socket.on('settings:updated', (next) => {
@@ -1436,10 +1597,11 @@
                 data.restriction || {},
                 { notify: false, serverTimeMs: Number(data.serverTimeMs) || Date.now() }
             );
-            applyPlayback(data.playback);
+            lastPlayback = data.playback || null;
+            if (slotGranted) applyPlayback(lastPlayback);
             renderChatMessages(data.chat ? data.chat.messages : [], Boolean(data.chat && data.chat.hasMore));
             setChatStatus(Boolean(data.chat && data.chat.enabled), Number(data.chat && data.chat.slowModeSec) || 0);
-            roomLoading.classList.add('hidden');
+            if (!hasSavedNickname || slotGranted) roomLoading.classList.add('hidden');
         } catch (err) {
             roomLoading.classList.add('hidden');
             const ban = banDetailsFromError(err);

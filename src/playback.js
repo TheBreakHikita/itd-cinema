@@ -1,6 +1,7 @@
 const { EventEmitter } = require('events');
 const { HttpError } = require('./errors');
 const { getSettings } = require('./settings');
+const { listActiveAdMediaRows, getAdMediaRow, parseAdQueue } = require('./ads');
 
 function clamp(value, min, max) {
     return Math.min(Math.max(value, min), max);
@@ -27,7 +28,8 @@ function createPlayback(db, { mediaBase = '' } = {}) {
             updatedAtMs: now,
             serverTimeMs: now,
             media: null,
-            intro: null
+            intro: null,
+            ad: null
         };
     }
 
@@ -53,16 +55,32 @@ function createPlayback(db, { mediaBase = '' } = {}) {
             .prepare('SELECT * FROM media WHERE id = ?')
             .get(row.media_id);
         if (!media) return inactiveSnapshot(now);
-        const phase = row.phase === 'intro' && row.intro_media_id ? 'intro' : 'feature';
-        const intro = phase === 'intro'
-            ? db.prepare('SELECT * FROM media WHERE id = ?').get(row.intro_media_id) || null
-            : null;
+        const phase =
+            row.phase === 'ad' && row.ad_media_id
+                ? 'ad'
+                : row.phase === 'intro' && row.intro_media_id
+                  ? 'intro'
+                  : 'feature';
+        const intro =
+            phase === 'intro'
+                ? db.prepare('SELECT * FROM media WHERE id = ?').get(row.intro_media_id) || null
+                : null;
         if (phase === 'intro' && !intro) return inactiveSnapshot(now);
+        const adRow = phase === 'ad' ? getAdMediaRow(db, row.ad_media_id) : null;
+        if (phase === 'ad' && !adRow) return inactiveSnapshot(now);
         const elapsed = row.is_playing ? Math.max(0, now - row.updated_at) / 1000 : 0;
         const duration = Number(row.duration_sec) || 0;
         const pos = clamp(Number(row.position_sec) + elapsed, 0, duration);
-        const streamSource = phase === 'intro' ? intro : media;
-        const posterSource = phase === 'intro' && intro.poster_file ? intro : media;
+        const streamSource = phase === 'ad' ? adRow : phase === 'intro' ? intro : media;
+        const posterSource =
+            phase === 'ad' && adRow.poster_file
+                ? adRow
+                : phase === 'intro' && intro.poster_file
+                  ? intro
+                  : media;
+        const adQueue = parseAdQueue(row.ad_queue_json);
+        const adTotal = Number(row.ad_total) || 1 + adQueue.length;
+        const adIndex = Number(row.ad_index) || Math.max(1, adTotal - adQueue.length);
         return {
             active: true,
             mediaId: row.media_id,
@@ -84,14 +102,30 @@ function createPlayback(db, { mediaBase = '' } = {}) {
                     : null,
                 streamUrl: mediaUrl(streamSource)
             },
-            intro: phase === 'intro'
-                ? {
-                      id: intro.id,
-                      title: intro.title,
-                      durationSec: intro.duration_sec,
-                      streamUrl: mediaUrl(intro)
-                  }
-                : null
+            intro:
+                phase === 'intro'
+                    ? {
+                          id: intro.id,
+                          title: intro.title,
+                          durationSec: intro.duration_sec,
+                          streamUrl: mediaUrl(intro)
+                      }
+                    : null,
+            ad:
+                phase === 'ad'
+                    ? {
+                          id: adRow.id,
+                          adId: adRow.ad_id,
+                          title: adRow.title,
+                          durationSec: adRow.duration_sec,
+                          streamUrl: mediaUrl(adRow),
+                          emoji: adRow.ad_emoji || '',
+                          nickname: adRow.ad_nickname || '',
+                          linkUrl: adRow.ad_link_url || '',
+                          position: adIndex,
+                          total: adTotal
+                      }
+                    : null
         };
     }
 
@@ -100,9 +134,46 @@ function createPlayback(db, { mediaBase = '' } = {}) {
         const movieDuration = Number(movie && movie.duration_sec) || 0;
         db.prepare(
             `UPDATE playback
-             SET phase = 'feature', intro_media_id = NULL, position_sec = 0, updated_at = ?, duration_sec = ?
+             SET phase = 'feature', intro_media_id = NULL, ad_media_id = NULL, ad_queue_json = '[]',
+                 ad_index = 0, ad_total = 0, position_sec = 0, updated_at = ?, duration_sec = ?
              WHERE id = 1`
         ).run(now, movieDuration);
+    }
+
+    function advancePreRoll(row, now) {
+        if (row.phase === 'ad') {
+            const queue = parseAdQueue(row.ad_queue_json);
+            while (queue.length) {
+                const nextId = queue.shift();
+                const ad = getAdMediaRow(db, nextId);
+                if (ad && ad.status === 'ready' && Number(ad.duration_sec) > 0) {
+                    db.prepare(
+                        `UPDATE playback
+                         SET phase = 'ad', ad_media_id = ?, ad_queue_json = ?, ad_index = ?,
+                             position_sec = 0, updated_at = ?, duration_sec = ?
+                         WHERE id = 1`
+                    ).run(nextId, JSON.stringify(queue), Number(row.ad_index) + 1, now, Number(ad.duration_sec));
+                    return;
+                }
+            }
+            if (row.intro_media_id) {
+                const intro = db.prepare('SELECT * FROM media WHERE id = ?').get(row.intro_media_id);
+                if (intro && intro.status === 'ready' && Number(intro.duration_sec) > 0) {
+                    db.prepare(
+                        `UPDATE playback
+                         SET phase = 'intro', ad_media_id = NULL, ad_queue_json = '[]', ad_index = 0, ad_total = 0,
+                             position_sec = 0, updated_at = ?, duration_sec = ?
+                         WHERE id = 1`
+                    ).run(now, Number(intro.duration_sec));
+                    return;
+                }
+            }
+            transitionToFeature(row, now);
+            return;
+        }
+        if (row.phase === 'intro') {
+            transitionToFeature(row, now);
+        }
     }
 
     function start({ mediaId, screeningId = null, continueShow = false }, now = Date.now()) {
@@ -130,9 +201,30 @@ function createPlayback(db, { mediaBase = '' } = {}) {
         }
 
         const previous = getRow();
-        const intro = !continueShow && !previous ? activeIntro() : null;
-        const phase = intro ? 'intro' : 'feature';
-        const phaseDuration = intro ? Number(intro.duration_sec) : duration;
+        const canPreRoll = !continueShow && !previous;
+        const intro = canPreRoll ? activeIntro() : null;
+        const ads = canPreRoll ? listActiveAdMediaRows(db) : [];
+        let phase = 'feature';
+        let phaseDuration = duration;
+        let introMediaId = null;
+        let adMediaId = null;
+        let adQueueJson = '[]';
+        let adIndex = 0;
+        let adTotal = 0;
+        if (ads.length) {
+            const firstAd = ads[0];
+            phase = 'ad';
+            phaseDuration = Number(firstAd.duration_sec);
+            adMediaId = firstAd.id;
+            adQueueJson = JSON.stringify(ads.slice(1).map((ad) => ad.id));
+            adIndex = 1;
+            adTotal = ads.length;
+            introMediaId = intro ? intro.id : null;
+        } else if (intro) {
+            phase = 'intro';
+            phaseDuration = Number(intro.duration_sec);
+            introMediaId = intro.id;
+        }
 
         const tx = db.transaction(() => {
             if (previous && previous.screening_id && previous.screening_id !== (screeningId || null)) {
@@ -155,18 +247,35 @@ function createPlayback(db, { mediaBase = '' } = {}) {
                 }
             }
             db.prepare(
-                `INSERT INTO playback (id, media_id, screening_id, intro_media_id, phase, is_playing, position_sec, updated_at, duration_sec)
-                 VALUES (1, ?, ?, ?, ?, 1, 0, ?, ?)
+                `INSERT INTO playback
+                    (id, media_id, screening_id, intro_media_id, ad_media_id, ad_queue_json, ad_index, ad_total,
+                     phase, is_playing, position_sec, updated_at, duration_sec)
+                 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)
                  ON CONFLICT(id) DO UPDATE SET
                     media_id = excluded.media_id,
                     screening_id = excluded.screening_id,
                     intro_media_id = excluded.intro_media_id,
+                    ad_media_id = excluded.ad_media_id,
+                    ad_queue_json = excluded.ad_queue_json,
+                    ad_index = excluded.ad_index,
+                    ad_total = excluded.ad_total,
                     phase = excluded.phase,
                     is_playing = 1,
                     position_sec = 0,
                     updated_at = excluded.updated_at,
                     duration_sec = excluded.duration_sec`
-            ).run(media.id, screening ? screening.id : null, intro ? intro.id : null, phase, now, phaseDuration);
+            ).run(
+                media.id,
+                screening ? screening.id : null,
+                introMediaId,
+                adMediaId,
+                adQueueJson,
+                adIndex,
+                adTotal,
+                phase,
+                now,
+                phaseDuration
+            );
         });
         tx();
         const snapshot = getSnapshot(now);
@@ -192,8 +301,9 @@ function createPlayback(db, { mediaBase = '' } = {}) {
         const row = getRow();
         if (!row) throw new HttpError(409, 'NOT_PLAYING', 'Сейчас ничего не показывается');
         const snapshot = getSnapshot(now);
-        if (snapshot.phase === 'intro' && snapshot.durationSec > 0 && snapshot.positionSec >= snapshot.durationSec) {
-            transitionToFeature(row, now);
+        if ((snapshot.phase === 'ad' || snapshot.phase === 'intro') && snapshot.durationSec > 0 && snapshot.positionSec >= snapshot.durationSec) {
+            advancePreRoll(row, now);
+            db.prepare('UPDATE playback SET is_playing = 1, updated_at = ? WHERE id = 1').run(now);
         } else if (snapshot.phase === 'feature' && snapshot.durationSec > 0 && snapshot.positionSec >= snapshot.durationSec) {
             db.prepare('UPDATE playback SET position_sec = 0, is_playing = 1, updated_at = ? WHERE id = 1').run(now);
         } else {
@@ -233,9 +343,9 @@ function createPlayback(db, { mediaBase = '' } = {}) {
         if (!row) throw new HttpError(409, 'NOT_PLAYING', 'Сейчас ничего не показывается');
         const duration = Number(row.duration_sec) || 0;
         const target = clamp(Number(positionSec), 0, duration);
-        if (row.phase === 'intro') {
+        if (row.phase === 'ad' || row.phase === 'intro') {
             if (row.is_playing && duration > 0 && target >= duration) {
-                transitionToFeature(row, now);
+                advancePreRoll(row, now);
                 const next = getSnapshot(now);
                 changed(next);
                 return next;
@@ -262,8 +372,8 @@ function createPlayback(db, { mediaBase = '' } = {}) {
         if (duration <= 0) return false;
         const pos = Number(row.position_sec) + Math.max(0, now - row.updated_at) / 1000;
         if (pos >= duration) {
-            if (row.phase === 'intro') {
-                transitionToFeature(row, now);
+            if (row.phase === 'ad' || row.phase === 'intro') {
+                advancePreRoll(row, now);
                 changed(getSnapshot(now));
                 return true;
             }
