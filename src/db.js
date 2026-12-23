@@ -58,6 +58,8 @@ CREATE TABLE IF NOT EXISTS screenings (
     custom_poster_file TEXT,
     status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'playing', 'completed', 'cancelled', 'missed')),
     hidden_from_public INTEGER NOT NULL DEFAULT 0,
+    queue_after_id INTEGER REFERENCES screenings(id) ON DELETE CASCADE,
+    queue_position INTEGER,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
@@ -109,6 +111,51 @@ CREATE TABLE IF NOT EXISTS ip_bans (
     updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ip_bans_expires ON ip_bans(expires_at);
+
+CREATE TABLE IF NOT EXISTS encoders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    revoked_at INTEGER,
+    version TEXT,
+    capabilities_json TEXT,
+    last_seen_at INTEGER,
+    current_job_id INTEGER,
+    status TEXT NOT NULL DEFAULT 'idle',
+    last_error TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_encoders_last_seen ON encoders(last_seen_at);
+
+CREATE TABLE IF NOT EXISTS encoder_pairing_codes (
+    code_hash TEXT PRIMARY KEY,
+    expires_at INTEGER NOT NULL,
+    used_at INTEGER,
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS encode_jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    media_id INTEGER NOT NULL UNIQUE REFERENCES media(id) ON DELETE CASCADE,
+    state TEXT NOT NULL DEFAULT 'ready' CHECK (state IN ('ready', 'leased', 'uploaded')),
+    owner_encoder_id INTEGER REFERENCES encoders(id) ON DELETE SET NULL,
+    lease_token_hash TEXT,
+    lease_expires_at INTEGER,
+    progress INTEGER NOT NULL DEFAULT 0,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    remote_blocked INTEGER NOT NULL DEFAULT 0,
+    source_path TEXT,
+    source_size INTEGER,
+    source_sha256 TEXT,
+    output_size INTEGER,
+    output_sha256 TEXT,
+    error TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_encode_jobs_state_lease ON encode_jobs(state, lease_expires_at);
 `;
 
 function hasColumn(db, table, column) {
@@ -129,6 +176,16 @@ function migrate(db) {
         if (!hasColumn(db, 'chat_messages', 'author_emoji')) {
             db.exec('ALTER TABLE chat_messages ADD COLUMN author_emoji TEXT');
         }
+        if (!hasColumn(db, 'screenings', 'queue_after_id')) {
+            db.exec('ALTER TABLE screenings ADD COLUMN queue_after_id INTEGER REFERENCES screenings(id) ON DELETE CASCADE');
+        }
+        if (!hasColumn(db, 'screenings', 'queue_position')) {
+            db.exec('ALTER TABLE screenings ADD COLUMN queue_position INTEGER');
+        }
+        db.exec(
+            'CREATE INDEX IF NOT EXISTS idx_screenings_queue_after ON screenings(queue_after_id);' +
+                'CREATE INDEX IF NOT EXISTS idx_screenings_queue_position ON screenings(queue_position);'
+        );
     });
     tx();
 }

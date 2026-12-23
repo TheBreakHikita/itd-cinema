@@ -1,274 +1,22 @@
 #!/usr/bin/env node
+'use strict';
+
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
 const { loadConfig } = require('./config');
 const { openDb } = require('./db');
-const { freeDiskBytes, moveFile, absFromData } = require('./media');
-
-class UserError extends Error {
-    constructor(message) {
-        super(message);
-        this.name = 'UserError';
-        this.userMessage = message;
-    }
-}
-
-class CancelledError extends Error {
-    constructor(message = 'Загрузка отменена') {
-        super(message);
-        this.name = 'CancelledError';
-        this.isCancelled = true;
-        this.userMessage = message;
-    }
-}
-
-function killProcessTree(child, signal = 'SIGKILL') {
-    if (!child || child.exitCode !== null) return;
-    if (process.platform === 'win32') {
-        try {
-            const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
-                windowsHide: true,
-                stdio: 'ignore'
-            });
-            killer.on('error', () => {
-                try {
-                    child.kill();
-                } catch {
-                    // ignore
-                }
-            });
-        } catch {
-            try {
-                child.kill();
-            } catch {
-                // ignore
-            }
-        }
-        return;
-    }
-    try {
-        process.kill(-child.pid, signal);
-    } catch {
-        try {
-            child.kill(signal);
-        } catch {
-            // ignore
-        }
-    }
-}
-
-function clamp(value, min, max) {
-    return Math.min(Math.max(value, min), max);
-}
-
-function runProcess(bin, args, options = {}) {
-    const {
-        cwd,
-        timeoutMs = 0,
-        onLine = null,
-        env = process.env,
-        maxBuffer = 32 * 1024 * 1024,
-        signal = null
-    } = options;
-    return new Promise((resolve, reject) => {
-        if (signal && signal.aborted) {
-            reject(new CancelledError());
-            return;
-        }
-        let child;
-        try {
-            child = spawn(bin, args, {
-                cwd,
-                env,
-                windowsHide: true,
-                detached: process.platform !== 'win32',
-                stdio: ['ignore', 'pipe', 'pipe']
-            });
-        } catch (err) {
-            reject(err);
-            return;
-        }
-        let stdout = '';
-        let stderr = '';
-        let settled = false;
-        let aborted = false;
-        let stdoutLine = '';
-        let stderrLine = '';
-        let timer = null;
-
-        const cleanup = () => {
-            if (timer) {
-                clearTimeout(timer);
-                timer = null;
-            }
-            if (signal) signal.removeEventListener('abort', onAbort);
-        };
-        const onAbort = () => {
-            if (settled) return;
-            aborted = true;
-            killProcessTree(child, 'SIGKILL');
-        };
-        if (signal) signal.addEventListener('abort', onAbort, { once: true });
-
-        if (timeoutMs) {
-            timer = setTimeout(() => {
-                if (settled) return;
-                settled = true;
-                cleanup();
-                killProcessTree(child, 'SIGKILL');
-                reject(new Error(`Превышено время ожидания (${Math.round(timeoutMs / 1000)} с): ${path.basename(bin)}`));
-            }, timeoutMs);
-        }
-
-        const emitLines = (chunk, isErr) => {
-            const text = chunk.toString('utf8');
-            if (isErr) {
-                stderr += text;
-                if (stderr.length > maxBuffer) stderr = stderr.slice(-maxBuffer);
-            } else {
-                stdout += text;
-                if (stdout.length > maxBuffer) stdout = stdout.slice(-maxBuffer);
-            }
-            if (!onLine) return;
-            let current = isErr ? stderrLine : stdoutLine;
-            const merged = current + text;
-            const parts = merged.split(/\r\n|\n|\r/);
-            current = parts.pop() || '';
-            for (const line of parts) {
-                if (line) onLine(line, isErr);
-            }
-            if (isErr) stderrLine = current;
-            else stdoutLine = current;
-        };
-
-        child.stdout.on('data', (chunk) => emitLines(chunk, false));
-        child.stderr.on('data', (chunk) => emitLines(chunk, true));
-        child.on('error', (err) => {
-            if (settled) return;
-            settled = true;
-            cleanup();
-            if (aborted) reject(new CancelledError());
-            else reject(new Error(`Не удалось запустить ${path.basename(bin)}: ${err.message}`));
-        });
-        child.on('close', (code, killSignal) => {
-            if (settled) return;
-            settled = true;
-            cleanup();
-            if (aborted) {
-                reject(new CancelledError());
-                return;
-            }
-            if (onLine) {
-                for (const [line, isErr] of [
-                    [stdoutLine, false],
-                    [stderrLine, true]
-                ]) {
-                    if (line) onLine(line, isErr);
-                }
-            }
-            if (code === 0) {
-                resolve({ stdout, stderr });
-            } else {
-                const tail = (stderr || stdout).trim().split(/\r?\n/).slice(-4).join(' | ');
-                reject(new Error(`${path.basename(bin)} завершился с кодом ${code ?? killSignal}: ${tail || 'без вывода'}`));
-            }
-        });
-    });
-}
-
-function parseTimecode(value) {
-    const match = /^(\d+):(\d+):(\d+(?:\.\d+)?)$/.exec(String(value || '').trim());
-    if (!match) return null;
-    return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
-}
-
-async function probeMedia(config, file, signal = null) {
-    const { stdout } = await runProcess(
-        config.ffprobeBin,
-        ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file],
-        { timeoutMs: 120000, signal }
-    );
-    let data;
-    try {
-        data = JSON.parse(stdout);
-    } catch {
-        throw new UserError('Не удалось прочитать метаданные видео (ffprobe)');
-    }
-    const streams = Array.isArray(data.streams) ? data.streams : [];
-    const video = streams.find((s) => s.codec_type === 'video' && s.disposition?.attached_pic !== 1);
-    if (!video) throw new UserError('Файл не содержит видеодорожки');
-    let duration = Number(data.format?.duration);
-    if (!Number.isFinite(duration) || duration <= 0) duration = Number(video.duration);
-    if (!Number.isFinite(duration) || duration <= 0) {
-        throw new UserError('Не удалось определить длительность видео');
-    }
-    return {
-        durationSec: duration,
-        width: Number(video.width) || null,
-        height: Number(video.height) || null,
-        hasAudio: streams.some((s) => s.codec_type === 'audio')
-    };
-}
-
-async function transcodeVideo(config, { source, output, durationSec, onProgress, signal = null }) {
-    const filter = `scale=w='min(iw,1920)':h='min(ih,${config.maxHeight})':force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2`;
-    const args = [
-        '-hide_banner',
-        '-loglevel',
-        'error',
-        '-y',
-        '-i',
-        source,
-        '-map',
-        '0:v:0',
-        '-map',
-        '0:a:0?',
-        '-sn',
-        '-dn',
-        '-vf',
-        filter,
-        '-c:v',
-        'libx264',
-        '-preset',
-        'veryfast',
-        '-crf',
-        '21',
-        '-pix_fmt',
-        'yuv420p',
-        '-c:a',
-        'aac',
-        '-b:a',
-        '192k',
-        '-ac',
-        '2',
-        '-movflags',
-        '+faststart',
-        '-max_muxing_queue_size',
-        '1024',
-        '-progress',
-        'pipe:1',
-        '-nostats',
-        output
-    ];
-    await runProcess(config.ffmpegBin, args, {
-        timeoutMs: config.ffmpegTimeoutMs,
-        signal,
-        onLine: (line) => {
-            if (!onProgress) return;
-            let seconds = null;
-            if (line.startsWith('out_time_us=') || line.startsWith('out_time_ms=')) {
-                const micro = Number(line.slice(line.indexOf('=') + 1));
-                if (Number.isFinite(micro)) seconds = micro / 1_000_000;
-            } else if (line.startsWith('out_time=')) {
-                seconds = parseTimecode(line.slice('out_time='.length));
-            }
-            if (seconds !== null && durationSec > 0) {
-                onProgress(clamp((seconds / durationSec) * 100, 0, 99));
-            }
-        }
-    });
-}
+const { freeDiskBytes, moveFile, absFromData, relToData } = require('./media');
+const { createEncodersService } = require('./encoders');
+const {
+    UserError,
+    CancelledError,
+    killProcessTree,
+    clamp,
+    runProcess,
+    probeMedia,
+    transcodeVideo,
+    encodingProfileFromConfig
+} = require('../shared/transcode');
 
 function ytBaseArgs(config) {
     const args = ['--no-playlist', '--no-warnings', '--no-color'];
@@ -294,7 +42,7 @@ function mapYoutubeError(err, config) {
         return new UserError('YouTube требует подтверждения (проверка «не бот»). Настройте YTDLP_COOKIES_FILE или прокси.');
     }
     if (lower.includes('private video')) return new UserError('Видео приватное и недоступно для загрузки.');
-    if (lower.includes('video unavailable') || lower.includes('this video is unavailable')) {
+    if (lower.includes('video unavailable') || lower.includes('video is unavailable')) {
         return new UserError('Видео недоступно на YouTube (удалено или ограничено).');
     }
     if (lower.includes('age') && lower.includes('confirm')) {
@@ -476,6 +224,60 @@ function cleanupJobDirs(config, id) {
     }
 }
 
+function cleanupAfterFailure(config, row) {
+    const id = row.id;
+    const workDir = path.join(config.workDir, String(id));
+    if (row.source_type === 'upload') {
+        try {
+            if (fs.existsSync(workDir)) {
+                const keepName = row.source_path ? path.basename(row.source_path) : null;
+                for (const entry of fs.readdirSync(workDir)) {
+                    if (entry === keepName) continue;
+                    fs.rmSync(path.join(workDir, entry), { recursive: true, force: true });
+                }
+            }
+        } catch {
+            // ignore cleanup errors
+        }
+    } else {
+        try {
+            fs.rmSync(workDir, { recursive: true, force: true });
+        } catch {
+            // ignore
+        }
+    }
+}
+
+function markMediaFailed(config, db, row, rawMessage, logger) {
+    const message = redactMessage(rawMessage, config);
+    try {
+        db.prepare("UPDATE media SET status = 'failed', error = ?, updated_at = ? WHERE id = ?").run(
+            message,
+            Date.now(),
+            row.id
+        );
+    } catch (dbErr) {
+        logger.error(`[worker] Не удалось сохранить ошибку #${row.id}: ${dbErr.message}`);
+    }
+    cleanupAfterFailure(config, row);
+    logger.error(`[worker] Ошибка #${row.id}: ${message}`);
+    return message;
+}
+
+function cleanupCancelledJob(config, db, id, logger, { processingOnly = true } = {}) {
+    cleanupJobDirs(config, id);
+    try {
+        if (processingOnly) {
+            db.prepare("DELETE FROM media WHERE id = ? AND status = 'processing'").run(id);
+        } else {
+            db.prepare('DELETE FROM media WHERE id = ?').run(id);
+        }
+    } catch (dbErr) {
+        logger.error(`[worker] Не удалось удалить отменённую задачу #${id}: ${dbErr.message}`);
+    }
+    logger.log(`[worker] Загрузка #${id} отменена`);
+}
+
 async function processMediaJob(config, db, row, logger = console, signal = null) {
     const id = row.id;
     const workDir = path.join(config.workDir, String(id));
@@ -602,45 +404,10 @@ async function processMediaJob(config, db, row, logger = console, signal = null)
     } catch (err) {
         const cancelled = Boolean((err && err.isCancelled) || (signal && signal.aborted) || isJobCancelled(db, id));
         if (cancelled) {
-            cleanupJobDirs(config, id);
-            try {
-                db.prepare("DELETE FROM media WHERE id = ? AND status = 'processing'").run(id);
-            } catch (dbErr) {
-                logger.error(`[worker] Не удалось удалить отменённую задачу #${id}: ${dbErr.message}`);
-            }
-            logger.log(`[worker] Загрузка #${id} отменена`);
+            cleanupCancelledJob(config, db, id, logger);
             return 'cancelled';
         }
-        const message = redactMessage(err?.userMessage || err?.message || String(err), config);
-        try {
-            db.prepare("UPDATE media SET status = 'failed', error = ?, updated_at = ? WHERE id = ?").run(
-                message,
-                Date.now(),
-                id
-            );
-        } catch (dbErr) {
-            logger.error(`[worker] Не удалось сохранить ошибку #${id}: ${dbErr.message}`);
-        }
-        if (isUpload) {
-            try {
-                if (fs.existsSync(workDir)) {
-                    const keepName = row.source_path ? path.basename(row.source_path) : null;
-                    for (const entry of fs.readdirSync(workDir)) {
-                        if (entry === keepName) continue;
-                        fs.rmSync(path.join(workDir, entry), { recursive: true, force: true });
-                    }
-                }
-            } catch {
-                // ignore cleanup errors
-            }
-        } else {
-            try {
-                fs.rmSync(workDir, { recursive: true, force: true });
-            } catch {
-                // ignore
-            }
-        }
-        logger.error(`[worker] Ошибка #${id}: ${message}`);
+        markMediaFailed(config, db, row, err?.userMessage || err?.message || String(err), logger);
         return false;
     }
 }
@@ -677,18 +444,312 @@ function cleanupStartupJobs(config, db, logger = console) {
     }
 }
 
+function reconcileStartupJobs(config, db, encodersService, logger = console) {
+    cleanupStartupJobs(config, db, logger);
+    const now = Date.now();
+    encodersService.expireLeases(now);
+    db.prepare(
+        `UPDATE encode_jobs
+         SET state = 'ready', owner_encoder_id = NULL, lease_token_hash = NULL, lease_expires_at = NULL,
+             progress = 0, updated_at = ?
+         WHERE state = 'leased' AND owner_encoder_id IS NULL`
+    ).run(now);
+    const reset = db
+        .prepare(
+            `UPDATE media
+             SET status = 'queued', progress = 0, error = NULL, updated_at = ?
+             WHERE status = 'processing' AND cancel_requested = 0
+               AND id NOT IN (SELECT media_id FROM encode_jobs)`
+        )
+        .run(now);
+    if (reset.changes > 0) logger.warn(`[worker] Возвращено в очередь прерванных задач: ${reset.changes}`);
+}
+
+async function prepareMediaJob(config, db, row, encodersService, logger = console, signal = null) {
+    const id = row.id;
+    const workDir = path.join(config.workDir, String(id));
+    let lastProgress = -1;
+    const throwIfCancelled = () => {
+        if ((signal && signal.aborted) || isJobCancelled(db, id)) throw new CancelledError();
+    };
+    const setProgress = (value) => {
+        const p = clamp(Math.round(value), 0, 50);
+        if (p === lastProgress) return;
+        lastProgress = p;
+        db.prepare('UPDATE media SET progress = ?, updated_at = ? WHERE id = ?').run(p, Date.now(), id);
+    };
+    const updateMeta = (fields) => {
+        const keys = Object.keys(fields);
+        if (!keys.length) return;
+        db.prepare(
+            `UPDATE media SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`
+        ).run(...keys.map((k) => fields[k]), Date.now(), id);
+    };
+    const isUpload = row.source_type === 'upload';
+    try {
+        throwIfCancelled();
+        let source = null;
+        let infoDuration = Number(row.duration_sec) || 0;
+        if (isUpload) {
+            if (!row.source_path) throw new UserError('Исходный файл загрузки не найден');
+            source = absFromData(config, row.source_path);
+            if (!fs.existsSync(source)) throw new UserError('Исходный файл загрузки не найден. Загрузите файл заново.');
+            fs.mkdirSync(workDir, { recursive: true });
+        } else {
+            if (!row.source_url) throw new UserError('Не указана ссылка на YouTube');
+            setProgress(1);
+            const downloaded = await downloadYoutube(config, row.source_url, workDir, {
+                onProgress: (percent) => setProgress(1 + (clamp(percent, 0, 100) / 100) * 49),
+                onMeta: ({ title, durationSec }) => {
+                    infoDuration = durationSec;
+                    const fields = { duration_sec: durationSec };
+                    if (row.title_auto && title) fields.title = title;
+                    updateMeta(fields);
+                },
+                signal
+            });
+            source = downloaded.source;
+            infoDuration = downloaded.durationSec;
+        }
+        throwIfCancelled();
+        const sourceStat = fs.statSync(source);
+        const reserve = config.minFreeDiskMb * 1024 * 1024;
+        if (freeDiskBytes(config.dataDir) < reserve + sourceStat.size) {
+            throw new UserError('Недостаточно свободного места на сервере для обработки видео');
+        }
+        const probe = await probeMedia(config, source, signal);
+        const durationSec = probe.durationSec || infoDuration;
+        updateMeta({ duration_sec: durationSec, width: probe.width, height: probe.height });
+        setProgress(50);
+        throwIfCancelled();
+        const sha256 = await encodersService.sha256File(source);
+        throwIfCancelled();
+        encodersService.createJob(
+            {
+                mediaId: id,
+                sourcePath: relToData(config, source),
+                sourceSize: sourceStat.size,
+                sourceSha256: sha256
+            },
+            Date.now()
+        );
+        logger.log(`[worker] Подготовлено задание #${id} (${isUpload ? 'upload' : 'youtube'})`);
+        return 'prepared';
+    } catch (err) {
+        const cancelled = Boolean((err && err.isCancelled) || (signal && signal.aborted) || isJobCancelled(db, id));
+        if (cancelled) {
+            cleanupCancelledJob(config, db, id, logger);
+            return 'cancelled';
+        }
+        markMediaFailed(config, db, row, err?.userMessage || err?.message || String(err), logger);
+        return 'failed';
+    }
+}
+
+async function encodeLocalJob(config, db, encodersService, job, logger = console, signal = null) {
+    const id = job.media_id;
+    const workDir = path.join(config.workDir, String(id));
+    const outDir = path.join(config.mediaDir, String(id));
+    const media = db.prepare('SELECT * FROM media WHERE id = ?').get(id);
+    if (!media) throw new CancelledError();
+    const source = job.source_path ? absFromData(config, job.source_path) : null;
+    if (!source || !fs.existsSync(source)) throw new UserError('Исходный файл задания не найден');
+    fs.mkdirSync(workDir, { recursive: true });
+    fs.mkdirSync(outDir, { recursive: true });
+    const output = path.join(workDir, 'playback.mp4');
+    let lastProgress = -1;
+    logger.log(`[worker] Локальное кодирование #${id}`);
+    await transcodeVideo(config, {
+        source,
+        output,
+        durationSec: Number(media.duration_sec) || Number(job.media_duration) || 0,
+        signal,
+        onProgress: (p) => {
+            const value = clamp(Math.round(p), 0, 100);
+            if (value === lastProgress) return;
+            lastProgress = value;
+            encodersService.updateJobProgress(job.id, value, { encoderId: null });
+        }
+    });
+    if (!fs.existsSync(output) || fs.statSync(output).size === 0) {
+        throw new Error('ffmpeg не создал итоговый файл');
+    }
+    const size = fs.statSync(output).size;
+    const hash = await encodersService.sha256File(output);
+    encodersService.markLocalUploaded(job.id, { outputSize: size, outputSha256: hash });
+    logger.log(`[worker] Локальное кодирование #${id} завершено`);
+    return 'uploaded';
+}
+
+function validateEncodedOutput(config, sourceProbe, finalProbe, mediaRow, sizeBytes) {
+    const problems = [];
+    if (finalProbe.videoCodec && finalProbe.videoCodec !== 'h264') {
+        problems.push(`видеокодек ${finalProbe.videoCodec}`);
+    }
+    if (finalProbe.pixFmt && finalProbe.pixFmt !== 'yuv420p') {
+        problems.push(`формат пикселей ${finalProbe.pixFmt}`);
+    }
+    if (sourceProbe.hasAudio && finalProbe.audioCodec !== 'aac') {
+        problems.push(`аудиокодек ${finalProbe.audioCodec || 'отсутствует'}`);
+    }
+    if (finalProbe.height && finalProbe.height > config.maxHeight + 2) {
+        problems.push(`высота ${finalProbe.height} > ${config.maxHeight}`);
+    }
+    const expected = Number(mediaRow.duration_sec || sourceProbe.durationSec || 0);
+    if (expected > 0 && Math.abs(finalProbe.durationSec - expected) > Math.max(2, expected * 0.02)) {
+        problems.push(`длительность ${finalProbe.durationSec.toFixed(2)} с вместо ${expected.toFixed(2)} с`);
+    }
+    if (sizeBytes > config.maxEncodedBytes) {
+        problems.push('размер больше допустимого');
+    }
+    if (problems.length) {
+        throw new Error(`Результат кодирования не прошёл проверку: ${problems.join(', ')}`);
+    }
+}
+
+async function finalizeJob(config, db, encodersService, job, logger = console, signal = null) {
+    const id = job.media_id;
+    const workDir = path.join(config.workDir, String(id));
+    const outDir = path.join(config.mediaDir, String(id));
+    const media = db.prepare('SELECT * FROM media WHERE id = ?').get(id);
+    if (!media) throw new CancelledError();
+    const throwIfCancelled = () => {
+        if ((signal && signal.aborted) || isJobCancelled(db, id)) throw new CancelledError();
+    };
+    throwIfCancelled();
+    const output = path.join(workDir, 'playback.mp4');
+    if (!fs.existsSync(output) || fs.statSync(output).size === 0) {
+        throw new Error('Файл результата кодирования не найден');
+    }
+    const sizeBytes = fs.statSync(output).size;
+    if (sizeBytes > config.maxEncodedBytes) {
+        throw new Error('Результат кодирования слишком большой');
+    }
+    const source = job.source_path ? absFromData(config, job.source_path) : null;
+    if (!source || !fs.existsSync(source)) throw new Error('Исходный файл для проверки результата не найден');
+    const sourceProbe = await probeMedia(config, source, signal);
+    const finalProbe = await probeMedia(config, output, signal);
+    validateEncodedOutput(config, sourceProbe, finalProbe, media, sizeBytes);
+    throwIfCancelled();
+
+    const tempPoster = path.join(workDir, 'poster.jpg');
+    let hasPoster = false;
+    try {
+        const files = fs.readdirSync(workDir);
+        const image = files.find((name) => /^source\.(jpe?g|png|webp)$/i.test(name));
+        if (image) hasPoster = await makePosterFromImage(config, path.join(workDir, image), tempPoster, signal);
+    } catch {
+        hasPoster = false;
+    }
+    if (!hasPoster) hasPoster = await makePosterFromVideo(config, output, tempPoster, finalProbe.durationSec, signal);
+    throwIfCancelled();
+
+    fs.mkdirSync(outDir, { recursive: true });
+    const finalPlayback = path.join(outDir, 'playback.mp4');
+    moveFile(output, finalPlayback);
+    let posterFile = null;
+    if (hasPoster) {
+        moveFile(tempPoster, path.join(outDir, 'poster.jpg'));
+        posterFile = `${id}/poster.jpg`;
+    } else {
+        try {
+            fs.rmSync(path.join(outDir, 'poster.jpg'), { force: true });
+        } catch {
+            // ignore
+        }
+    }
+    const isUpload = media.source_type === 'upload';
+    const finalInfo = db
+        .prepare(
+            `UPDATE media SET
+                status = 'ready', progress = 100, error = NULL, playback_file = ?, poster_file = ?,
+                duration_sec = ?, width = ?, height = ?, size_bytes = ?, source_path = NULL,
+                source_url = ?, cancel_requested = 0, updated_at = ?
+             WHERE id = ? AND status = 'processing' AND cancel_requested = 0`
+        )
+        .run(
+            `${id}/playback.mp4`,
+            posterFile,
+            finalProbe.durationSec,
+            finalProbe.width,
+            finalProbe.height,
+            fs.statSync(finalPlayback).size,
+            isUpload ? null : media.source_url,
+            Date.now(),
+            id
+        );
+    if (finalInfo.changes === 0) throw new CancelledError();
+    encodersService.deleteJob(job.id);
+    fs.rmSync(workDir, { recursive: true, force: true });
+    logger.log(`[worker] Готово: #${id} "${media.title}"`);
+    return 'done';
+}
+
+async function finalizeNextUploaded(config, db, encodersService, logger) {
+    const job = encodersService.nextUploadedJob(Date.now());
+    if (!job) return false;
+    const mediaRow = db.prepare('SELECT * FROM media WHERE id = ?').get(job.media_id);
+    if (!mediaRow) {
+        encodersService.deleteJob(job.id);
+        return true;
+    }
+    logger.log(`[worker] Финализация #${job.media_id}`);
+    try {
+        await finalizeJob(config, db, encodersService, job, logger);
+    } catch (err) {
+        const cancelled = Boolean(err && err.isCancelled) || isJobCancelled(db, job.media_id);
+        if (cancelled) {
+            cleanupCancelledJob(config, db, job.media_id, logger);
+            return true;
+        }
+        const message = redactMessage(err?.userMessage || err?.message || String(err), config);
+        try {
+            fs.rmSync(path.join(config.workDir, String(job.media_id), 'playback.mp4'), { force: true });
+        } catch {
+            // ignore
+        }
+        encodersService.cleanupRemoteOutput(job.media_id);
+        if (job.owner_encoder_id) {
+            encodersService.requeueJob(job, { failed: true, error: message }, Date.now());
+            logger.error(`[worker] Ошибка результата с ПК #${job.media_id}: ${message}; задание возвращено в очередь`);
+        } else {
+            encodersService.deleteJob(job.id);
+            markMediaFailed(config, db, mediaRow, message, logger);
+        }
+    }
+    return true;
+}
+
+function cleanupCancelledProcessing(config, db, encodersService, logger) {
+    const rows = db
+        .prepare("SELECT id FROM media WHERE status = 'processing' AND cancel_requested = 1")
+        .all();
+    for (const row of rows) {
+        encodersService.cleanupRemoteOutput(row.id);
+        cleanupCancelledJob(config, db, row.id, logger);
+    }
+    return rows.length;
+}
+
+function encodeFailure(config, db, encodersService, job, mediaRow, err, logger) {
+    const cancelled = Boolean(err && err.isCancelled) || isJobCancelled(db, mediaRow.id);
+    if (cancelled) {
+        cleanupCancelledJob(config, db, mediaRow.id, logger);
+        return 'cancelled';
+    }
+    encodersService.deleteJob(job.id);
+    markMediaFailed(config, db, mediaRow, err?.userMessage || err?.message || String(err), logger);
+    return 'failed';
+}
+
 async function runWorker(config, { logger = console, once = false } = {}) {
     fs.mkdirSync(config.workDir, { recursive: true });
     fs.mkdirSync(config.mediaDir, { recursive: true });
     const db = openDb(config.dbPath);
-    cleanupStartupJobs(config, db, logger);
-    const reset = db
-        .prepare(
-            "UPDATE media SET status = 'queued', progress = 0, error = NULL, updated_at = ? WHERE status = 'processing' AND cancel_requested = 0"
-        )
-        .run(Date.now());
-    if (reset.changes > 0) logger.warn(`[worker] Возвращено в очередь прерванных задач: ${reset.changes}`);
+    const encodersService = createEncodersService({ db, config, logger });
+    reconcileStartupJobs(config, db, encodersService, logger);
     logger.log('[worker] Запущен');
+
     let stopping = false;
     const stop = () => {
         stopping = true;
@@ -696,48 +757,85 @@ async function runWorker(config, { logger = console, once = false } = {}) {
     process.on('SIGINT', stop);
     process.on('SIGTERM', stop);
 
-    while (!stopping) {
-        let job = null;
-        try {
-            job = claimNext(db);
-        } catch (err) {
-            logger.error(`[worker] Ошибка очереди: ${err.message}`);
-        }
-        if (job) {
-            logger.log(`[worker] Обработка #${job.id} (${job.source_type})`);
-            const controller = new AbortController();
-            const watcher = setInterval(() => {
-                try {
-                    if (isJobCancelled(db, job.id)) controller.abort();
-                } catch {
-                    // ignore
-                }
-            }, 500);
-            if (watcher.unref) watcher.unref();
-            let result = false;
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    async function coordinatorLoop() {
+        while (!stopping) {
+            let didWork = false;
             try {
-                result = await processMediaJob(config, db, job, logger, controller.signal);
-            } catch (err) {
-                logger.error(`[worker] Непредвиденная ошибка #${job.id}: ${err.message}`);
-                try {
-                    db.prepare("UPDATE media SET status = 'failed', error = ?, updated_at = ? WHERE id = ?").run(
-                        redactMessage(err.message, config),
-                        Date.now(),
-                        job.id
-                    );
-                } catch {
-                    // ignore
+                if (cleanupCancelledProcessing(config, db, encodersService, logger) > 0) didWork = true;
+                if (encodersService.expireLeases(Date.now()) > 0) didWork = true;
+                if (await finalizeNextUploaded(config, db, encodersService, logger)) didWork = true;
+                if (!stopping) {
+                    const job = claimNext(db);
+                    if (job) {
+                        const controller = new AbortController();
+                        const watcher = setInterval(() => {
+                            try {
+                                if (isJobCancelled(db, job.id)) controller.abort();
+                            } catch {
+                                // ignore
+                            }
+                        }, 500);
+                        if (watcher.unref) watcher.unref();
+                        try {
+                            logger.log(`[worker] Подготовка #${job.id} (${job.source_type})`);
+                            const result = await prepareMediaJob(config, db, job, encodersService, logger, controller.signal);
+                            if (result === 'prepared' || result === 'cancelled') didWork = true;
+                        } finally {
+                            clearInterval(watcher);
+                        }
+                    }
                 }
-            } finally {
-                clearInterval(watcher);
+            } catch (err) {
+                logger.error(`[worker] Ошибка координатора: ${err.message}`);
             }
             if (once) break;
-            if (result === 'cancelled') continue;
-            continue;
+            if (!didWork) await sleep(config.workerPollMs);
         }
-        if (once) break;
-        await new Promise((resolve) => setTimeout(resolve, config.workerPollMs));
     }
+
+    async function localEncoderLoop() {
+        while (!stopping) {
+            let didWork = false;
+            try {
+                const job = encodersService.claimLocalJob(Date.now());
+                if (job) {
+                    didWork = true;
+                    const mediaRow = db.prepare('SELECT * FROM media WHERE id = ?').get(job.media_id);
+                    if (!mediaRow) {
+                        encodersService.deleteJob(job.id);
+                        continue;
+                    }
+                    const controller = new AbortController();
+                    const watcher = setInterval(() => {
+                        try {
+                            if (isJobCancelled(db, job.media_id)) controller.abort();
+                        } catch {
+                            // ignore
+                        }
+                    }, 500);
+                    if (watcher.unref) watcher.unref();
+                    try {
+                        await encodeLocalJob(config, db, encodersService, job, logger, controller.signal);
+                    } catch (err) {
+                        encodeFailure(config, db, encodersService, job, mediaRow, err, logger);
+                    } finally {
+                        clearInterval(watcher);
+                    }
+                }
+            } catch (err) {
+                logger.error(`[worker] Ошибка локального кодировщика: ${err.message}`);
+            }
+            if (once) {
+                if (!didWork) break;
+                continue;
+            }
+            if (!didWork) await sleep(config.workerPollMs);
+        }
+    }
+
+    await Promise.all([coordinatorLoop(), localEncoderLoop()]);
     db.close();
 }
 
@@ -756,13 +854,20 @@ module.exports = {
     runProcess,
     probeMedia,
     transcodeVideo,
+    encodingProfileFromConfig,
     downloadYoutube,
     makePosterFromImage,
     makePosterFromVideo,
     redactMessage,
     processMediaJob,
+    prepareMediaJob,
+    encodeLocalJob,
+    finalizeJob,
+    finalizeNextUploaded,
+    validateEncodedOutput,
     claimNext,
     cleanupStartupJobs,
+    reconcileStartupJobs,
     isJobCancelled,
     runWorker
 };

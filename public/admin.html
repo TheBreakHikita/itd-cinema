@@ -7,10 +7,10 @@
     <meta name="robots" content="noindex, nofollow">
     <title>Админ-панель — ИТД Cinema</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="/style.css?v=20261223-1">
+    <link rel="stylesheet" href="/style.css?v=20261223-2">
     <script src="/config.js"></script>
-    <script src="/js/common.js?v=20261223-1" defer></script>
-    <script src="/js/admin.js?v=20261223-1" defer></script>
+    <script src="/js/common.js?v=20261223-2" defer></script>
+    <script src="/js/admin.js?v=20261223-2" defer></script>
 </head>
 <body class="admin-page">
     <header class="topbar">
@@ -276,6 +276,25 @@
                 </div>
 
                 <div class="panel">
+                    <div class="panel-head">
+                        <h2>Очередь показа</h2>
+                        <span id="queue-count" class="muted small"></span>
+                    </div>
+                    <div class="form-row queue-add-row">
+                        <label class="field">
+                            <span>Фильм</span>
+                            <select id="queue-media"></select>
+                        </label>
+                        <div class="field queue-add-action">
+                            <span>&nbsp;</span>
+                            <button id="queue-add-btn" class="btn btn-primary" type="button">Проиграть следующим после фильма</button>
+                            <span class="muted small">Фильм запустится сразу после текущего. Если зал свободен — сразу.</span>
+                        </div>
+                    </div>
+                    <div id="queue-list" class="queue-list"></div>
+                </div>
+
+                <div class="panel">
                     <div class="panel-head"><h2>Все сеансы</h2></div>
                     <div class="table-wrap">
                         <table class="data-table">
@@ -427,8 +446,54 @@
                         </form>
                     </div>
                 </div>
+
+                <div class="panel" id="encoders-panel">
+                    <div class="panel-head">
+                        <h2>Кодирование на внешних компьютерах</h2>
+                        <span id="encoders-count" class="muted small"></span>
+                    </div>
+                    <div class="form-stack">
+                        <label class="checkbox-field">
+                            <input type="checkbox" id="external-encoding-enabled">
+                            <span>Разрешить кодирование на внешних компьютерах</span>
+                        </label>
+                        <p class="muted small">Если выключено, все фильмы кодирует только VPS. При выключении текущие задания с ПК возвращаются в очередь. Переключатель сохраняется кнопкой «Сохранить настройки» выше.</p>
+                        <div class="button-row">
+                            <button id="pairing-code-btn" class="btn btn-secondary" type="button">Подключить компьютер</button>
+                        </div>
+                        <div id="pairing-code-box" class="pairing-code-box hidden">
+                            <span class="muted small">Код для локальной панели помощника (действует 10 минут):</span>
+                            <div class="pairing-code-line">
+                                <strong id="pairing-code-value"></strong>
+                                <span id="pairing-code-expires" class="muted small"></span>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="encoders-list" class="encoders-list"></div>
+                </div>
             </section>
         </main>
+    </div>
+
+    <!-- Модальное окно очереди после сеанса -->
+    <div id="queue-after-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="queue-after-modal-title">
+        <form id="queue-after-form" class="modal-card form-stack" novalidate>
+            <div class="modal-head">
+                <h3 id="queue-after-modal-title">Проиграть после фильма</h3>
+                <button type="button" id="queue-after-modal-close" class="btn btn-ghost btn-small" aria-label="Закрыть">✕</button>
+            </div>
+            <input type="hidden" id="queue-after-id">
+            <p id="queue-after-target" class="muted small"></p>
+            <label class="field">
+                <span>Какой фильм запустить следующим</span>
+                <select id="queue-after-media" required></select>
+            </label>
+            <p class="muted small">Фильм запустится сразу после окончания выбранного сеанса, даже если сеанс запланирован на будущее.</p>
+            <div class="button-row">
+                <button type="submit" class="btn btn-primary">Поставить в очередь</button>
+                <button type="button" id="queue-after-cancel" class="btn btn-ghost">Отмена</button>
+            </div>
+        </form>
     </div>
 
     <!-- Модальное окно редактирования фильма -->

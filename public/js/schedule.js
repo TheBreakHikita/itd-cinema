@@ -24,6 +24,7 @@
     const banRefreshBtn = $('#ban-refresh-btn');
     let settings = { siteTitle: 'ИТД Cinema', hallName: 'Большой зал', timezone: 'Europe/Moscow' };
     let scheduleItems = [];
+    let queueItems = [];
     let afishaPosters = [];
     let loading = false;
 
@@ -38,9 +39,9 @@
         banOverlay.classList.add('hidden');
     }
 
-    function makeCard(item, { compact = false } = {}) {
+    function makeCard(item, { compact = false, queued = false } = {}) {
         const card = document.createElement('article');
-        card.className = `movie-card${item.status === 'playing' ? ' movie-card-live' : ''}${compact ? ' movie-card-compact' : ''}`;
+        card.className = `movie-card${item.status === 'playing' ? ' movie-card-live' : ''}${compact ? ' movie-card-compact' : ''}${queued ? ' movie-card-queue' : ''}`;
 
         const posterWrap = document.createElement('div');
         posterWrap.className = 'movie-poster';
@@ -64,8 +65,8 @@
         const top = document.createElement('div');
         top.className = 'movie-card-top';
         const badge = document.createElement('span');
-        badge.className = `badge badge-${item.status}`;
-        badge.textContent = statusLabel(item.status);
+        badge.className = `badge badge-${queued ? 'queued' : item.status}`;
+        badge.textContent = queued ? statusLabel('queued') : statusLabel(item.status);
         top.appendChild(badge);
         body.appendChild(top);
 
@@ -82,13 +83,22 @@
 
         const meta = document.createElement('div');
         meta.className = 'movie-meta';
-        const time = document.createElement('span');
-        time.className = 'movie-time';
-        time.textContent = formatTime(item.startsAt, settings.timezone);
-        meta.appendChild(time);
-        const date = document.createElement('span');
-        date.textContent = formatDateLabel(item.startsAt, settings.timezone);
-        meta.appendChild(date);
+        if (queued) {
+            const label = document.createElement('span');
+            label.className = 'queue-after-label';
+            label.textContent = item.queueAfterId
+                ? `После «${item.queueAfterTitle || 'сеанса'}»`
+                : (item.queuePosition && item.queuePosition > 1 ? 'Следующий в очереди' : 'После текущего фильма');
+            meta.appendChild(label);
+        } else {
+            const time = document.createElement('span');
+            time.className = 'movie-time';
+            time.textContent = formatTime(item.startsAt, settings.timezone);
+            meta.appendChild(time);
+            const date = document.createElement('span');
+            date.textContent = formatDateLabel(item.startsAt, settings.timezone);
+            meta.appendChild(date);
+        }
         if (item.durationSec) {
             const duration = document.createElement('span');
             duration.textContent = formatDuration(item.durationSec);
@@ -96,7 +106,7 @@
         }
         body.appendChild(meta);
 
-        if (item.status === 'playing') {
+        if (!queued && item.status === 'playing') {
             const link = document.createElement('a');
             link.href = '/';
             link.className = 'btn btn-primary btn-small';
@@ -153,7 +163,7 @@
             .filter((i) => i.status === 'completed' && !i.hiddenFromPublic && now - i.startsAt < 24 * 60 * 60 * 1000)
             .sort((a, b) => b.startsAt - a.startsAt);
 
-        if (!live.length && !upcoming.length && !past.length && !afishaPosters.length) {
+        if (!live.length && !upcoming.length && !queueItems.length && !past.length && !afishaPosters.length) {
             const empty = document.createElement('div');
             empty.className = 'empty-state';
             empty.textContent = 'Сеансов пока нет. Администратор скоро добавит расписание.';
@@ -185,6 +195,20 @@
             const grid = document.createElement('div');
             grid.className = 'schedule-grid';
             live.forEach((item) => grid.appendChild(makeCard(item)));
+            section.appendChild(grid);
+            list.appendChild(section);
+        }
+
+        if (queueItems.length) {
+            const section = document.createElement('section');
+            section.className = 'schedule-section schedule-section-queue';
+            const heading = document.createElement('h3');
+            heading.className = 'schedule-section-title';
+            heading.textContent = 'Очередь показа';
+            section.appendChild(heading);
+            const grid = document.createElement('div');
+            grid.className = 'schedule-grid';
+            queueItems.forEach((item) => grid.appendChild(makeCard(item, { queued: true })));
             section.appendChild(grid);
             list.appendChild(section);
         }
@@ -241,6 +265,7 @@
         try {
             const data = await api('/api/public/schedule');
             scheduleItems = data.items || [];
+            queueItems = data.queue || [];
             afishaPosters = data.posters || [];
             if (data.timezone) settings.timezone = data.timezone;
             hideBan();

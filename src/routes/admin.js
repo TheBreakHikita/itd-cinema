@@ -24,6 +24,9 @@ const {
     restrictionSetSchema,
     restrictionIpOnlySchema,
     screeningVisibilitySchema,
+    queueAddSchema,
+    queueOrderSchema,
+    encoderPatchSchema,
     formatZodError
 } = require('../util/validation');
 const { extractExtension } = require('../media');
@@ -66,7 +69,20 @@ function parseId(value, label = 'Идентификатор') {
     return id;
 }
 
-function createAdminRouter({ db, config, auth, media, screenings, playback, presence, restrictions, bus, afisha }) {
+function createAdminRouter({
+    db,
+    config,
+    auth,
+    media,
+    screenings,
+    playback,
+    presence,
+    restrictions,
+    bus,
+    afisha,
+    scheduler = null,
+    encoders = null
+}) {
     const router = express.Router();
     const dummyHashPromise = hashPassword('dummy-password-that-is-never-used');
 
@@ -362,6 +378,8 @@ function createAdminRouter({ db, config, auth, media, screenings, playback, pres
             restrictions: restrictions.listActive(now),
             media: media.listMedia(),
             screenings: screenings.listAll(),
+            queue: screenings.listQueue(),
+            encoders: encoders ? encoders.listEncoders(now) : [],
             afishaPosters: afisha ? afisha.listPosters() : [],
             chatMessages: listChatMessages(db, 200)
         });
@@ -378,7 +396,10 @@ function createAdminRouter({ db, config, auth, media, screenings, playback, pres
             if (!parsed.success) {
                 throw new HttpError(400, 'VALIDATION_ERROR', formatZodError(parsed.error));
             }
-            const settings = updateSettings(db, parsed.data);
+            let settings = updateSettings(db, parsed.data);
+            if (encoders && parsed.data.externalEncodingEnabled !== undefined) {
+                settings = encoders.setExternalEnabled(parsed.data.externalEncodingEnabled);
+            }
             bus.emit('settings:changed');
             res.json({ settings });
         })
@@ -403,6 +424,47 @@ function createAdminRouter({ db, config, auth, media, screenings, playback, pres
             );
             const token = auth.getTokenFromRequest(req);
             auth.destroyOtherSessions(adminRow.id, token);
+            res.json({ ok: true });
+        })
+    );
+
+    // --- Внешние кодировщики ---
+    router.get('/encoders', (req, res) => {
+        res.json({ encoders: encoders ? encoders.listEncoders() : [] });
+    });
+
+    router.post(
+        '/encoders/pairing-code',
+        asyncHandler(async (req, res) => {
+            if (!encoders) throw new HttpError(503, 'ENCODERS_DISABLED', 'Сервис кодировщиков недоступен');
+            const result = encoders.createPairingCode();
+            bus.emit('admin:refresh');
+            res.status(201).json(result);
+        })
+    );
+
+    router.patch(
+        '/encoders/:id',
+        asyncHandler(async (req, res) => {
+            if (!encoders) throw new HttpError(503, 'ENCODERS_DISABLED', 'Сервис кодировщиков недоступен');
+            const id = parseId(req.params.id);
+            const parsed = encoderPatchSchema.safeParse(req.body || {});
+            if (!parsed.success) {
+                throw new HttpError(400, 'VALIDATION_ERROR', formatZodError(parsed.error));
+            }
+            const item = encoders.setEncoderEnabled(id, parsed.data.enabled);
+            bus.emit('admin:refresh');
+            res.json({ item });
+        })
+    );
+
+    router.delete(
+        '/encoders/:id',
+        asyncHandler(async (req, res) => {
+            if (!encoders) throw new HttpError(503, 'ENCODERS_DISABLED', 'Сервис кодировщиков недоступен');
+            const id = parseId(req.params.id);
+            encoders.revokeEncoder(id);
+            bus.emit('admin:refresh');
             res.json({ ok: true });
         })
     );
@@ -738,7 +800,7 @@ function createAdminRouter({ db, config, auth, media, screenings, playback, pres
 
     // --- Расписание ---
     router.get('/screenings', (req, res) => {
-        res.json({ screenings: screenings.listAll() });
+        res.json({ screenings: screenings.listAll(), queue: screenings.listQueue() });
     });
 
     router.post(
@@ -755,6 +817,39 @@ function createAdminRouter({ db, config, auth, media, screenings, playback, pres
         })
     );
 
+    router.post(
+        '/queue',
+        asyncHandler(async (req, res) => {
+            const parsed = queueAddSchema.safeParse(req.body || {});
+            if (!parsed.success) {
+                throw new HttpError(400, 'VALIDATION_ERROR', formatZodError(parsed.error));
+            }
+            const item = screenings.enqueue({
+                mediaId: parsed.data.mediaId,
+                afterScreeningId: parsed.data.afterScreeningId || null
+            });
+            if (scheduler) scheduler.check();
+            bus.emit('schedule:changed');
+            bus.emit('admin:refresh');
+            res.status(201).json({ item, playback: playback.getSnapshot() });
+        })
+    );
+
+    router.patch(
+        '/queue/order',
+        asyncHandler(async (req, res) => {
+            const parsed = queueOrderSchema.safeParse(req.body || {});
+            if (!parsed.success) {
+                throw new HttpError(400, 'VALIDATION_ERROR', formatZodError(parsed.error));
+            }
+            const queue = screenings.reorderQueue(parsed.data.ids);
+            if (scheduler) scheduler.check();
+            bus.emit('schedule:changed');
+            bus.emit('admin:refresh');
+            res.json({ queue, playback: playback.getSnapshot() });
+        })
+    );
+
     router.patch(
         '/screenings/:id',
         asyncHandler(async (req, res) => {
@@ -764,6 +859,7 @@ function createAdminRouter({ db, config, auth, media, screenings, playback, pres
                 throw new HttpError(400, 'VALIDATION_ERROR', formatZodError(parsed.error));
             }
             const item = screenings.update(id, parsed.data);
+            if (scheduler) scheduler.check();
             bus.emit('schedule:changed');
             bus.emit('admin:refresh');
             res.json({ item });
@@ -775,6 +871,7 @@ function createAdminRouter({ db, config, auth, media, screenings, playback, pres
         asyncHandler(async (req, res) => {
             const id = parseId(req.params.id);
             screenings.remove(id);
+            if (scheduler) scheduler.check();
             bus.emit('schedule:changed');
             bus.emit('admin:refresh');
             res.json({ ok: true });
@@ -869,7 +966,8 @@ function createAdminRouter({ db, config, auth, media, screenings, playback, pres
     );
 
     router.post('/playback/end', (req, res) => {
-        res.json({ playback: playback.finish() });
+        playback.finish();
+        res.json({ playback: playback.getSnapshot() });
     });
 
     // --- Ограничения по IP ---

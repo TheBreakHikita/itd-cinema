@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const roots = ['server.js', 'render.js', 'src', 'public/js', 'test', 'scripts'];
+const roots = ['server.js', 'render.js', 'src', 'shared', 'public/js', 'encoder-helper', 'test', 'scripts'];
 const files = [];
 
 function walk(target) {

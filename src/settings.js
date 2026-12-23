@@ -5,7 +5,8 @@ const DEFAULTS = {
     auto_start_grace_min: '10',
     chat_enabled: 'false',
     chat_slow_mode_sec: '0',
-    banned_words: '[]'
+    banned_words: '[]',
+    external_encoding_enabled: 'false'
 };
 
 const KEY_MAP = {
@@ -15,7 +16,8 @@ const KEY_MAP = {
     autoStartGraceMin: 'auto_start_grace_min',
     chatEnabled: 'chat_enabled',
     chatSlowModeSec: 'chat_slow_mode_sec',
-    bannedWords: 'banned_words'
+    bannedWords: 'banned_words',
+    externalEncodingEnabled: 'external_encoding_enabled'
 };
 
 function getRawSettings(db) {
@@ -47,7 +49,8 @@ function getSettings(db) {
         autoStartGraceMin: Number.isFinite(grace) ? Math.max(0, Math.min(240, grace)) : 10,
         chatEnabled: raw.chat_enabled === 'true',
         chatSlowModeSec: Number.isFinite(slow) ? Math.max(0, Math.min(300, slow)) : 0,
-        bannedWords: parseWords(raw.banned_words)
+        bannedWords: parseWords(raw.banned_words),
+        externalEncodingEnabled: raw.external_encoding_enabled === 'true'
     };
 }
 
@@ -65,7 +68,7 @@ function getPublicSettings(db) {
 
 function serializeSetting(key, value) {
     if (key === 'banned_words') return JSON.stringify(value);
-    if (key === 'chat_enabled') return value ? 'true' : 'false';
+    if (key === 'chat_enabled' || key === 'external_encoding_enabled') return value ? 'true' : 'false';
     if (key === 'auto_start_grace_min' || key === 'chat_slow_mode_sec') return String(value);
     return String(value);
 }

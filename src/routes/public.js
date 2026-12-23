@@ -102,6 +102,7 @@ function createPublicRouter({ db, playback, screenings, auth, restrictions, afis
             serverTimeMs: now,
             timezone: settings.timezone,
             items: screenings.listPublic(now),
+            queue: screenings.listPublicQueue ? screenings.listPublicQueue(now) : [],
             posters: afisha ? afisha.listPosters() : []
         });
     });

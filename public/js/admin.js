@@ -115,6 +115,18 @@
     const screeningCancelEdit = $('#screening-cancel-edit');
     const screeningsList = $('#screenings-list');
 
+    const queueMedia = $('#queue-media');
+    const queueAddBtn = $('#queue-add-btn');
+    const queueList = $('#queue-list');
+    const queueCount = $('#queue-count');
+    const queueAfterModal = $('#queue-after-modal');
+    const queueAfterForm = $('#queue-after-form');
+    const queueAfterId = $('#queue-after-id');
+    const queueAfterMedia = $('#queue-after-media');
+    const queueAfterTarget = $('#queue-after-target');
+    const queueAfterModalClose = $('#queue-after-modal-close');
+    const queueAfterCancel = $('#queue-after-cancel');
+
     const afishaForm = $('#afisha-form');
     const afishaFormTitle = $('#afisha-form-title');
     const afishaId = $('#afisha-id');
@@ -141,6 +153,13 @@
     const hallNameInput = $('#hall-name-input');
     const timezoneSelect = $('#timezone-select');
     const autoGraceInput = $('#auto-grace-input');
+    const externalEncodingEnabled = $('#external-encoding-enabled');
+    const pairingCodeBtn = $('#pairing-code-btn');
+    const pairingCodeBox = $('#pairing-code-box');
+    const pairingCodeValue = $('#pairing-code-value');
+    const pairingCodeExpires = $('#pairing-code-expires');
+    const encodersList = $('#encoders-list');
+    const encodersCount = $('#encoders-count');
     const passwordForm = $('#password-form');
     const currentPassword = $('#current-password');
     const newPassword = $('#new-password');
@@ -168,6 +187,7 @@
     let afishaObjectUrl = '';
     let screeningPosterObjectUrl = '';
     let screeningRemovePoster = false;
+    let pairingCodeExpiresAt = null;
 
     function initSocket() {
         if (socket) return;
@@ -312,7 +332,9 @@
         renderRestrictions();
         renderMedia();
         renderScreenings();
+        renderQueue();
         renderAfishaPosters();
+        renderEncoders();
         renderChatModeration();
         if (!formsInitialized) {
             fillSettingsForms();
@@ -526,6 +548,8 @@
         const ready = state.media.filter((m) => m.status === 'ready');
         fillMediaSelect(liveMediaSelect, ready, 'Нет готовых фильмов');
         fillMediaSelect(screeningMedia, ready, 'Нет готовых фильмов');
+        fillMediaSelect(queueMedia, ready, 'Нет готовых фильмов');
+        fillMediaSelect(queueAfterMedia, ready, 'Нет готовых фильмов');
     }
 
     // --- Эфир ---
@@ -631,12 +655,16 @@
     });
 
     btnEnd.addEventListener('click', async () => {
-        if (!confirm('Завершить показ для всех зрителей?')) return;
+        const queueSize = (state.queue || []).length;
+        const message = queueSize
+            ? `Завершить показ для всех зрителей? Следующий фильм из очереди (${queueSize}) запустится автоматически.`
+            : 'Завершить показ для всех зрителей?';
+        if (!confirm(message)) return;
         try {
             const data = await api('/api/admin/playback/end', { method: 'POST' });
             state.playback = data.playback;
             renderPlayback();
-            showToast('Показ завершён', 'success');
+            showToast(data.playback && data.playback.active ? 'Запущен следующий фильм из очереди' : 'Показ завершён', 'success');
             refreshState();
         } catch (err) {
             await handleError(err, 'Не удалось завершить показ');
@@ -995,6 +1023,13 @@
                 progressWrap.appendChild(bar);
                 progressWrap.appendChild(makeEl('span', 'muted small', `${Number(item.progress) || 0}%`));
                 tdStatus.appendChild(progressWrap);
+                if (item.status === 'processing' && item.encodeState) {
+                    let encoderText = '';
+                    if (item.encodeState === 'ready') encoderText = 'Ожидает кодирования';
+                    else if (item.encoderName) encoderText = `Кодирует: ${item.encoderName}`;
+                    else encoderText = 'Кодирует: VPS';
+                    tdStatus.appendChild(makeEl('div', 'muted small encoder-owner', encoderText));
+                }
             }
             if (item.status === 'failed' && item.error) {
                 const err = makeEl('div', 'media-error small', item.error);
@@ -1540,6 +1575,9 @@
             tdActions.dataset.label = 'Действия';
             const actions = makeEl('div', 'row-actions');
 
+            if (['scheduled', 'playing'].includes(item.status)) {
+                actions.appendChild(makeButton('Следующим', { action: 'next', id: item.id }));
+            }
             if (['scheduled', 'missed'].includes(item.status)) {
                 actions.appendChild(makeButton('Запустить', { action: 'start', id: item.id, className: 'btn btn-primary btn-small' }));
                 actions.appendChild(makeButton('Отменить', { action: 'cancel', id: item.id }));
@@ -1564,6 +1602,260 @@
         }
     }
 
+    function queueItems() {
+        return state && Array.isArray(state.queue) ? state.queue : [];
+    }
+
+    function generalQueueItems() {
+        return queueItems()
+            .filter((item) => item.queuePosition !== null && !item.queueAfterId)
+            .sort((a, b) => a.queuePosition - b.queuePosition || a.id - b.id);
+    }
+
+    function anchoredQueueItems() {
+        return queueItems().filter((item) => Boolean(item.queueAfterId));
+    }
+
+    function queueDescendantCount(id) {
+        const items = queueItems();
+        let count = 0;
+        let frontier = [id];
+        const seen = new Set([id]);
+        while (frontier.length) {
+            const next = [];
+            for (const item of items) {
+                if (item.queueAfterId && frontier.includes(item.queueAfterId) && !seen.has(item.id)) {
+                    seen.add(item.id);
+                    count += 1;
+                    next.push(item.id);
+                }
+            }
+            frontier = next;
+        }
+        return count;
+    }
+
+    function makeQueueRow(item, { general = false, index = 0, total = 0, anchored = false } = {}) {
+        const row = makeEl('div', 'queue-item');
+        const main = makeEl('div', 'queue-item-main');
+        const titleLine = makeEl('div', 'queue-item-title');
+        if (general) titleLine.appendChild(makeEl('span', 'queue-position', `${index + 1}.`));
+        titleLine.appendChild(makeEl('strong', '', item.title));
+        main.appendChild(titleLine);
+        const metaParts = [];
+        if (item.genre) metaParts.push(item.genre);
+        if (item.durationSec) metaParts.push(formatDuration(item.durationSec));
+        if (anchored) metaParts.push(`После «${item.queueAfterTitle || 'сеанса'}»`);
+        if (metaParts.length) main.appendChild(makeEl('div', 'muted small', metaParts.join(' · ')));
+        row.appendChild(main);
+
+        const actions = makeEl('div', 'row-actions');
+        actions.appendChild(
+            makeButton('Запустить', {
+                action: 'queue-start',
+                id: item.id,
+                className: 'btn btn-primary btn-small'
+            })
+        );
+        if (general) {
+            actions.appendChild(
+                makeButton('Выше', {
+                    action: 'queue-up',
+                    id: item.id,
+                    disabled: index === 0
+                })
+            );
+            actions.appendChild(
+                makeButton('Ниже', {
+                    action: 'queue-down',
+                    id: item.id,
+                    disabled: index === total - 1
+                })
+            );
+        }
+        actions.appendChild(makeButton('Следующим', { action: 'queue-next', id: item.id }));
+        actions.appendChild(
+            makeButton('Убрать', {
+                action: 'queue-remove',
+                id: item.id,
+                className: 'btn btn-danger btn-small'
+            })
+        );
+        row.appendChild(actions);
+        return row;
+    }
+
+    function renderQueue() {
+        if (!queueList) return;
+        const all = queueItems();
+        const general = generalQueueItems();
+        const anchored = anchoredQueueItems();
+        queueCount.textContent = all.length ? `В очереди: ${all.length}` : '';
+        queueList.textContent = '';
+        if (!all.length) {
+            queueList.appendChild(
+                makeEl(
+                    'div',
+                    'empty-state empty-state-small',
+                    'Очередь пуста. Выберите фильм и нажмите «Проиграть следующим после фильма» или добавьте фильм после сеанса в таблице ниже.'
+                )
+            );
+            return;
+        }
+        if (general.length) {
+            const section = makeEl('div', 'queue-section');
+            section.appendChild(makeEl('h3', 'queue-section-title', 'После текущего фильма'));
+            section.appendChild(
+                makeEl(
+                    'p',
+                    'muted small',
+                    'Фильмы запускаются по порядку после окончания текущего. Если зал свободен, первый стартует сразу.'
+                )
+            );
+            const list = makeEl('div', 'queue-items');
+            general.forEach((item, index) => {
+                list.appendChild(makeQueueRow(item, { general: true, index, total: general.length }));
+            });
+            section.appendChild(list);
+            queueList.appendChild(section);
+        }
+        if (anchored.length) {
+            const section = makeEl('div', 'queue-section');
+            section.appendChild(makeEl('h3', 'queue-section-title', 'После сеансов'));
+            section.appendChild(
+                makeEl('p', 'muted small', 'Такие фильмы ждут окончания указанного сеанса и запускаются сразу после него.')
+            );
+            const list = makeEl('div', 'queue-items');
+            anchored.forEach((item) => {
+                list.appendChild(makeQueueRow(item, { anchored: true }));
+            });
+            section.appendChild(list);
+            queueList.appendChild(section);
+        }
+    }
+
+    function openQueueAfterModal(item) {
+        if (!item || !queueAfterModal) return;
+        queueAfterId.value = String(item.id);
+        queueAfterTarget.textContent = `Сеанс: «${item.title}»`;
+        fillMediaSelect(queueAfterMedia, state.media.filter((m) => m.status === 'ready'), 'Нет готовых фильмов');
+        queueAfterModal.classList.remove('hidden');
+        if (queueAfterMedia.focus) queueAfterMedia.focus();
+    }
+
+    function closeQueueAfterModal() {
+        if (!queueAfterModal) return;
+        queueAfterModal.classList.add('hidden');
+        queueAfterId.value = '';
+        queueAfterForm.reset();
+    }
+
+    if (queueAfterModalClose) queueAfterModalClose.addEventListener('click', closeQueueAfterModal);
+    if (queueAfterCancel) queueAfterCancel.addEventListener('click', closeQueueAfterModal);
+
+    if (queueAddBtn) {
+        queueAddBtn.addEventListener('click', async () => {
+            const mediaId = Number(queueMedia.value);
+            if (!mediaId) {
+                showToast('Выберите готовый фильм', 'error');
+                return;
+            }
+            queueAddBtn.disabled = true;
+            try {
+                const data = await api('/api/admin/queue', { method: 'POST', body: { mediaId } });
+                const startedNow = Boolean(data.playback && data.playback.active && data.playback.screeningId === data.item.id);
+                showToast(
+                    startedNow ? 'Фильм запущен — зал был свободен' : 'Фильм добавлен в очередь показа',
+                    'success'
+                );
+                refreshState();
+            } catch (err) {
+                await handleError(err, 'Не удалось добавить фильм в очередь');
+            } finally {
+                queueAddBtn.disabled = false;
+            }
+        });
+    }
+
+    if (queueAfterForm) {
+        queueAfterForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const mediaId = Number(queueAfterMedia.value);
+            const afterScreeningId = Number(queueAfterId.value);
+            if (!mediaId) {
+                showToast('Выберите готовый фильм', 'error');
+                return;
+            }
+            if (!afterScreeningId) {
+                closeQueueAfterModal();
+                return;
+            }
+            try {
+                await api('/api/admin/queue', { method: 'POST', body: { mediaId, afterScreeningId } });
+                closeQueueAfterModal();
+                showToast('Фильм поставлен следующим после выбранного сеанса', 'success');
+                refreshState();
+            } catch (err) {
+                await handleError(err, 'Не удалось поставить фильм в очередь');
+            }
+        });
+    }
+
+    if (queueList) {
+        queueList.addEventListener('click', async (e) => {
+            const btn = e.target.closest('button[data-action]');
+            if (!btn) return;
+            const id = Number(btn.dataset.id);
+            const item = queueItems().find((s) => s.id === id);
+            if (!item) return;
+            const action = btn.dataset.action;
+            if (action === 'queue-start') {
+                if (state.playback && state.playback.active && state.playback.screeningId !== id) {
+                    if (!confirm('Сейчас идёт другой показ. Заменить его этим фильмом из очереди?')) return;
+                }
+                try {
+                    const data = await api(`/api/admin/screenings/${id}/start`, { method: 'POST' });
+                    state.playback = data.playback;
+                    renderPlayback();
+                    showToast('Фильм из очереди запущен', 'success');
+                    switchTab('live');
+                    refreshState();
+                } catch (err) {
+                    await handleError(err, 'Не удалось запустить фильм из очереди');
+                }
+            } else if (action === 'queue-remove') {
+                const descendants = queueDescendantCount(id);
+                const message = descendants
+                    ? `Убрать «${item.title}» из очереди? Вместе с ним будут убраны следующие за ним фильмы: ${descendants}.`
+                    : `Убрать «${item.title}» из очереди?`;
+                if (!confirm(message)) return;
+                try {
+                    await api(`/api/admin/screenings/${id}`, { method: 'DELETE' });
+                    if (Number(screeningId.value) === id) resetScreeningForm();
+                    showToast('Фильм убран из очереди', 'success');
+                    refreshState();
+                } catch (err) {
+                    await handleError(err, 'Не удалось убрать фильм из очереди');
+                }
+            } else if (action === 'queue-up' || action === 'queue-down') {
+                const general = generalQueueItems();
+                const index = general.findIndex((s) => s.id === id);
+                const swapWith = action === 'queue-up' ? index - 1 : index + 1;
+                if (index < 0 || swapWith < 0 || swapWith >= general.length) return;
+                const ids = general.map((s) => s.id);
+                [ids[index], ids[swapWith]] = [ids[swapWith], ids[index]];
+                try {
+                    await api('/api/admin/queue/order', { method: 'PATCH', body: { ids } });
+                    refreshState();
+                } catch (err) {
+                    await handleError(err, 'Не удалось изменить порядок очереди');
+                }
+            } else if (action === 'queue-next') {
+                openQueueAfterModal(item);
+            }
+        });
+    }
+
     screeningsList.addEventListener('click', async (e) => {
         const btn = e.target.closest('button[data-action]');
         if (!btn) return;
@@ -1571,7 +1863,9 @@
         const item = state.screenings.find((s) => s.id === id);
         if (!item) return;
         const action = btn.dataset.action;
-        if (action === 'start') {
+        if (action === 'next') {
+            openQueueAfterModal(item);
+        } else if (action === 'start') {
             if (state.playback && state.playback.active && state.playback.screeningId !== id) {
                 if (!confirm('Сейчас идёт другой показ. Заменить его этим сеансом?')) return;
             }
@@ -1730,6 +2024,147 @@
         }
     });
 
+    // --- Внешние кодировщики ---
+    function renderEncoders() {
+        if (!encodersList) return;
+        const items = state.encoders || [];
+        encodersCount.textContent = items.length ? `Компьютеров: ${items.length}` : '';
+        encodersList.textContent = '';
+        if (!items.length) {
+            encodersList.appendChild(
+                makeEl(
+                    'div',
+                    'empty-state empty-state-small',
+                    'Помощники пока не подключены. Нажмите «Подключить компьютер» и введите код в локальной панели помощника.'
+                )
+            );
+            return;
+        }
+        for (const item of items) {
+            const row = makeEl('div', 'encoder-item');
+            const main = makeEl('div', 'encoder-item-main');
+            const titleLine = makeEl('div', 'encoder-item-title');
+            titleLine.appendChild(makeEl('strong', '', item.name));
+            let statusText = 'Офлайн';
+            let statusClass = 'idle';
+            if (item.online) {
+                if (item.status === 'encoding') {
+                    statusText = 'Кодирует';
+                    statusClass = 'playing';
+                } else if (item.status === 'paused') {
+                    statusText = 'На паузе';
+                    statusClass = 'scheduled';
+                } else if (item.status === 'error') {
+                    statusText = 'Ошибка';
+                    statusClass = 'failed';
+                } else {
+                    statusText = 'Онлайн';
+                    statusClass = 'ready';
+                }
+            }
+            titleLine.appendChild(makeBadge(statusText, statusClass));
+            if (!item.enabled) titleLine.appendChild(makeBadge('Выключен', 'cancelled'));
+            main.appendChild(titleLine);
+            const meta = [];
+            if (item.version) meta.push(`версия ${item.version}`);
+            if (item.lastSeenAt) meta.push(`на связи: ${formatDateTime(item.lastSeenAt, state.settings.timezone)}`);
+            if (meta.length) main.appendChild(makeEl('div', 'muted small', meta.join(' · ')));
+            if (item.currentMediaTitle) {
+                const jobLine = `Сейчас: «${item.currentMediaTitle}»`;
+                main.appendChild(
+                    makeEl(
+                        'div',
+                        'small',
+                        item.currentProgress !== null && item.currentProgress !== undefined
+                            ? `${jobLine} · ${item.currentProgress}%`
+                            : jobLine
+                    )
+                );
+            }
+            if (item.lastError) {
+                const err = makeEl('div', 'media-error small', item.lastError);
+                err.title = item.lastError;
+                main.appendChild(err);
+            }
+            row.appendChild(main);
+            const actions = makeEl('div', 'row-actions');
+            actions.appendChild(
+                makeButton(item.enabled ? 'Выключить' : 'Включить', {
+                    action: 'encoder-toggle',
+                    id: item.id
+                })
+            );
+            actions.appendChild(
+                makeButton('Отозвать', {
+                    action: 'encoder-revoke',
+                    id: item.id,
+                    className: 'btn btn-danger btn-small'
+                })
+            );
+            row.appendChild(actions);
+            encodersList.appendChild(row);
+        }
+    }
+
+    if (pairingCodeBtn) {
+        pairingCodeBtn.addEventListener('click', async () => {
+            pairingCodeBtn.disabled = true;
+            try {
+                const data = await api('/api/admin/encoders/pairing-code', { method: 'POST' });
+                pairingCodeExpiresAt = data.expiresAt || null;
+                pairingCodeValue.textContent = data.code || '';
+                if (pairingCodeBox) pairingCodeBox.classList.remove('hidden');
+                if (pairingCodeExpires) {
+                    pairingCodeExpires.textContent = pairingCodeExpiresAt
+                        ? `до ${formatDateTime(pairingCodeExpiresAt, state.settings.timezone)}`
+                        : '';
+                }
+                showToast('Код подключения создан', 'success');
+            } catch (err) {
+                await handleError(err, 'Не удалось создать код подключения');
+            } finally {
+                pairingCodeBtn.disabled = false;
+            }
+        });
+    }
+
+    if (encodersList) {
+        encodersList.addEventListener('click', async (e) => {
+            const btn = e.target.closest('button[data-action]');
+            if (!btn) return;
+            const id = Number(btn.dataset.id);
+            const item = (state.encoders || []).find((enc) => enc.id === id);
+            if (!item) return;
+            if (btn.dataset.action === 'encoder-toggle') {
+                try {
+                    await api(`/api/admin/encoders/${id}`, {
+                        method: 'PATCH',
+                        body: { enabled: !item.enabled }
+                    });
+                    showToast(item.enabled ? 'Компьютер выключен' : 'Компьютер включён', 'success');
+                    refreshState();
+                } catch (err) {
+                    await handleError(err, 'Не удалось изменить состояние компьютера');
+                }
+            } else if (btn.dataset.action === 'encoder-revoke') {
+                if (
+                    !confirm(
+                        `Отозвать компьютер «${item.name}»? Текущее задание вернётся в очередь, для продолжения понадобится новый код.`
+                    )
+                ) {
+                    return;
+                }
+                try {
+                    await api(`/api/admin/encoders/${id}`, { method: 'DELETE' });
+                    showToast('Компьютер отозван', 'success');
+                    refreshState();
+                } catch (err) {
+                    await handleError(err, 'Не удалось отозвать компьютер');
+                }
+            }
+        });
+    }
+
     // --- Чат ---
     function fillChatSettingsForm() {
         const s = state.settings;
@@ -1764,6 +2199,7 @@
         }
         timezoneSelect.value = s.timezone;
         autoGraceInput.value = String(s.autoStartGraceMin);
+        if (externalEncodingEnabled) externalEncodingEnabled.checked = Boolean(s.externalEncodingEnabled);
         fillChatSettingsForm();
     }
 
@@ -1851,7 +2287,8 @@
                     siteTitle: siteTitleInput.value.trim(),
                     hallName: hallNameInput.value.trim(),
                     timezone: timezoneSelect.value,
-                    autoStartGraceMin: grace
+                    autoStartGraceMin: grace,
+                    externalEncodingEnabled: externalEncodingEnabled ? externalEncodingEnabled.checked : false
                 }
             });
             state.settings = data.settings;
@@ -1893,7 +2330,7 @@
     setInterval(() => {
         if (!authenticated || !state) return;
         const busy = (state.media || []).some((m) => m.status === 'queued' || m.status === 'processing');
-        if (busy) scheduleRefresh(0);
+        if (busy || currentTab === 'settings') scheduleRefresh(0);
     }, 5000);
 
     // --- Старт ---

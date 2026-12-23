@@ -3089,3 +3089,143 @@ body.viewer-page.keyboard-open .chat-messages {
         transform: none;
     }
 }
+
+.queue-add-row {
+    align-items: flex-start;
+}
+
+.queue-add-action {
+    justify-content: flex-start;
+}
+
+.queue-list {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.queue-section-title {
+    margin: 0 0 4px;
+    font-size: 15px;
+}
+
+.queue-items {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.queue-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-soft);
+    border-radius: 10px;
+    background: var(--surface-2, rgba(255, 255, 255, 0.03));
+}
+
+.queue-item-main {
+    min-width: 0;
+}
+
+.queue-item-title {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+}
+
+.queue-position {
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.queue-item .row-actions {
+    justify-content: flex-end;
+}
+
+.movie-card-queue {
+    border-color: rgba(10, 132, 255, 0.25);
+}
+
+.movie-card-queue .movie-meta {
+    flex-wrap: wrap;
+}
+
+.queue-after-label {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.pairing-code-box {
+    padding: 12px;
+    border: 1px dashed var(--border-soft);
+    border-radius: 10px;
+    background: var(--surface-2, rgba(255, 255, 255, 0.03));
+}
+
+.pairing-code-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 12px;
+    margin-top: 6px;
+}
+
+.pairing-code-line strong {
+    font-size: 22px;
+    letter-spacing: 2px;
+    font-family: ui-monospace, Consolas, monospace;
+}
+
+.encoders-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 14px;
+}
+
+.encoder-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-soft);
+    border-radius: 10px;
+    background: var(--surface-2, rgba(255, 255, 255, 0.03));
+}
+
+.encoder-item-main {
+    min-width: 0;
+}
+
+.encoder-item-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.encoder-owner {
+    margin-top: 3px;
+}
+
+@media (max-width: 640px) {
+    .queue-item,
+    .encoder-item {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .queue-item .row-actions,
+    .encoder-item .row-actions {
+        justify-content: flex-start;
+    }
+
+    .queue-add-row {
+        flex-direction: column;
+    }
+}

@@ -8,6 +8,7 @@
     "start": "node render.js",
     "start:server": "node server.js",
     "worker": "node src/worker.js",
+    "helper": "node encoder-helper/helper.js",
     "test": "node --test \"test/*.test.js\"",
     "check": "node scripts/check.js",
     "build:emoji": "node scripts/build-emoji-data.js"

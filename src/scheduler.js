@@ -1,25 +1,109 @@
 const { EventEmitter } = require('events');
 const { getSettings } = require('./settings');
+const { createScreeningsService } = require('./screenings');
 
-function createScheduler({ db, playback, getSettingsFn = () => getSettings(db), logger = console }) {
+function createScheduler({
+    db,
+    playback,
+    screenings = null,
+    getSettingsFn = () => getSettings(db),
+    logger = console
+}) {
     const events = new EventEmitter();
+    const screeningsService = screenings || createScreeningsService(db);
     let timer = null;
 
-    function check(now = Date.now()) {
+    function findAnchoredCandidate(finishedScreeningId) {
+        return (
+            db
+                .prepare(
+                    `SELECT c.*, m.status AS media_status, m.duration_sec AS media_duration
+                     FROM screenings c
+                     JOIN media m ON m.id = c.media_id
+                     JOIN screenings a ON a.id = c.queue_after_id
+                     WHERE c.status = 'scheduled'
+                       AND c.queue_after_id IS NOT NULL
+                       AND a.status = 'completed'
+                     ORDER BY CASE WHEN c.queue_after_id = ? THEN 0 ELSE 1 END, c.id ASC
+                     LIMIT 1`
+                )
+                .get(Number(finishedScreeningId) || 0) || null
+        );
+    }
+
+    function findGeneralQueueCandidate() {
+        return (
+            db
+                .prepare(
+                    `SELECT c.*, m.status AS media_status, m.duration_sec AS media_duration
+                     FROM screenings c
+                     JOIN media m ON m.id = c.media_id
+                     WHERE c.status = 'scheduled'
+                       AND c.queue_after_id IS NULL
+                       AND c.queue_position IS NOT NULL
+                     ORDER BY c.queue_position ASC, c.id ASC
+                     LIMIT 1`
+                )
+                .get() || null
+        );
+    }
+
+    function tryStartQueued(candidate, now) {
+        if (candidate.media_status !== 'ready' || !(Number(candidate.media_duration) > 0)) {
+            logger.error(`Не удалось запустить фильм из очереди ${candidate.id}: фильм не готов`);
+            screeningsService.failQueuedItem(candidate.id, 'missed', now);
+            return 'failed';
+        }
+        try {
+            playback.start({ mediaId: candidate.media_id, screeningId: candidate.id }, now);
+            return 'started';
+        } catch (err) {
+            logger.error(`Не удалось автоматически запустить фильм из очереди ${candidate.id}: ${err.message}`);
+            screeningsService.failQueuedItem(candidate.id, 'missed', now);
+            return 'failed';
+        }
+    }
+
+    function check(now = Date.now(), { finishedScreeningId = null } = {}) {
+        let changed = false;
+        let started = false;
+
+        for (let attempt = 0; attempt < 20; attempt += 1) {
+            const snapshot = playback.getSnapshot(now);
+            if (snapshot.active) break;
+            const candidate =
+                findAnchoredCandidate(finishedScreeningId) || findGeneralQueueCandidate();
+            if (!candidate) break;
+            const result = tryStartQueued(candidate, now);
+            if (result === 'started') {
+                started = true;
+                changed = true;
+                break;
+            }
+            changed = true;
+        }
+
         const due = db
             .prepare(
                 `SELECT s.*, m.status AS media_status, m.duration_sec AS media_duration
                  FROM screenings s JOIN media m ON m.id = s.media_id
-                 WHERE s.status = 'scheduled' AND s.auto_start = 1 AND s.starts_at <= ?
+                 WHERE s.status = 'scheduled'
+                   AND s.auto_start = 1
+                   AND s.queue_after_id IS NULL
+                   AND s.queue_position IS NULL
+                   AND s.starts_at <= ?
                  ORDER BY s.starts_at ASC, s.id ASC`
             )
             .all(now);
-        if (!due.length) return false;
+        if (!due.length) {
+            if (changed) events.emit('changed');
+            return changed;
+        }
 
         const graceMs = Math.max(0, Number(getSettingsFn().autoStartGraceMin) || 0) * 60 * 1000;
         const snapshot = playback.getSnapshot(now);
 
-        if (!snapshot.active) {
+        if (!started && !snapshot.active) {
             const candidate = due.find((s) => s.media_status === 'ready' && Number(s.media_duration) > 0);
             if (candidate) {
                 try {
@@ -32,7 +116,6 @@ function createScheduler({ db, playback, getSettingsFn = () => getSettings(db), 
             }
         }
 
-        let changed = false;
         const markMissed = db.prepare(
             "UPDATE screenings SET status = 'missed', updated_at = ? WHERE id = ? AND status = 'scheduled'"
         );

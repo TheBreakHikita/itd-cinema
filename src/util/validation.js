@@ -107,6 +107,7 @@ const settingsPatchSchema = z.object({
     autoStartGraceMin: z.coerce.number().int().min(0).max(240).optional(),
     chatEnabled: booleanField.optional(),
     chatSlowModeSec: z.coerce.number().int().min(0).max(300).optional(),
+    externalEncodingEnabled: booleanField.optional(),
     bannedWords: z.preprocess((value) => {
         if (typeof value === 'string') {
             return value
@@ -178,6 +179,24 @@ const screeningVisibilitySchema = z.object({
     hidden: booleanField
 });
 
+const queueAddSchema = z.object({
+    mediaId: z.coerce.number().int().positive(),
+    afterScreeningId: z
+        .preprocess(
+            (value) => (value === undefined || value === null || value === '' ? null : value),
+            z.coerce.number().int().positive().nullable()
+        )
+        .optional()
+});
+
+const queueOrderSchema = z.object({
+    ids: z.array(z.coerce.number().int().positive()).min(1).max(5000)
+});
+
+const encoderPatchSchema = z.object({
+    enabled: booleanField
+});
+
 function formatZodError(error) {
     const first = error.issues && error.issues[0];
     if (!first) return 'Некорректные данные';
@@ -203,5 +222,8 @@ module.exports = {
     restrictionSetSchema,
     restrictionIpOnlySchema,
     screeningVisibilitySchema,
+    queueAddSchema,
+    queueOrderSchema,
+    encoderPatchSchema,
     formatZodError
 };

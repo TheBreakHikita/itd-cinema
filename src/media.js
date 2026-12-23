@@ -105,13 +105,24 @@ function createMediaService({ db, config, HttpError, removePosterFile = null }) 
             sizeBytes: row.size_bytes,
             createdAt: row.created_at,
             updatedAt: row.updated_at,
+            encodeState: row.encode_state || null,
+            encoderName: row.encoder_name || null,
             playbackUrl: ready ? `${mediaBase}/media/${row.id}/playback.mp4?v=${version}` : null,
             posterUrl: row.poster_file ? `${mediaBase}/media/${row.id}/poster.jpg?v=${version}` : null
         };
     }
 
     function listMedia() {
-        return db.prepare('SELECT * FROM media ORDER BY id DESC').all().map(serialize);
+        return db
+            .prepare(
+                `SELECT m.*, j.state AS encode_state, e.name AS encoder_name
+                 FROM media m
+                 LEFT JOIN encode_jobs j ON j.media_id = m.id
+                 LEFT JOIN encoders e ON e.id = j.owner_encoder_id
+                 ORDER BY m.id DESC`
+            )
+            .all()
+            .map(serialize);
     }
 
     function getMediaRow(id) {

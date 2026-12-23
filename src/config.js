@@ -83,6 +83,13 @@ function loadConfig(env = process.env) {
         refreshPollMs: numberFromEnv(env.REFRESH_POLL_MS, 2000),
         ffmpegTimeoutMs: numberFromEnv(env.FFMPEG_TIMEOUT_MS, 6 * 60 * 60 * 1000),
         ytdlpTimeoutMs: numberFromEnv(env.YTDLP_TIMEOUT_MS, 6 * 60 * 60 * 1000),
+        encoderLeaseMs: Math.max(10000, numberFromEnv(env.ENCODER_LEASE_MS, 60000)),
+        encoderHeartbeatMs: Math.max(1000, numberFromEnv(env.ENCODER_HEARTBEAT_MS, 10000)),
+        encoderLocalGraceMs: numberFromEnv(env.ENCODER_LOCAL_GRACE_MS, 5000),
+        encoderMaxAttempts: Math.max(1, numberFromEnv(env.ENCODER_MAX_ATTEMPTS, 3)),
+        encoderChunkBytes: Math.max(1024 * 1024, numberFromEnv(env.ENCODER_CHUNK_BYTES, 32 * 1024 * 1024)),
+        encoderOnlineWindowMs: Math.max(5000, numberFromEnv(env.ENCODER_ONLINE_WINDOW_MS, 30000)),
+        maxEncodedBytes: Math.max(1, numberFromEnv(env.MAX_ENCODED_BYTES, 2 * 1024 * 1024 * 1024)),
         loginWindowMs: 60 * 1000,
         loginMaxAttempts: 5
     };

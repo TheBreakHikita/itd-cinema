@@ -89,7 +89,18 @@ function createPlayback(db, { mediaBase = '' } = {}) {
                 ).run(now, previous.screening_id);
             }
             if (screening) {
-                db.prepare("UPDATE screenings SET status = 'playing', updated_at = ? WHERE id = ?").run(now, screening.id);
+                if (screening.queue_after_id !== null || screening.queue_position !== null) {
+                    db.prepare(
+                        `UPDATE screenings
+                         SET status = 'playing', starts_at = ?, queue_after_id = NULL, queue_position = NULL, updated_at = ?
+                         WHERE id = ?`
+                    ).run(now, now, screening.id);
+                } else {
+                    db.prepare("UPDATE screenings SET status = 'playing', updated_at = ? WHERE id = ?").run(
+                        now,
+                        screening.id
+                    );
+                }
             }
             db.prepare(
                 `INSERT INTO playback (id, media_id, screening_id, is_playing, position_sec, updated_at, duration_sec)
@@ -140,14 +151,15 @@ function createPlayback(db, { mediaBase = '' } = {}) {
     function finish(now = Date.now(), { completed = true } = {}) {
         const row = getRow();
         if (!row) return inactiveSnapshot(now);
+        const screeningId = row.screening_id || null;
         let screeningChanged = false;
         const tx = db.transaction(() => {
-            if (row.screening_id) {
+            if (screeningId) {
                 const info = db
                     .prepare(
                         "UPDATE screenings SET status = 'completed', updated_at = ? WHERE id = ? AND status = 'playing'"
                     )
-                    .run(now, row.screening_id);
+                    .run(now, screeningId);
                 screeningChanged = info.changes > 0;
             }
             db.prepare('DELETE FROM playback WHERE id = 1').run();
@@ -156,6 +168,7 @@ function createPlayback(db, { mediaBase = '' } = {}) {
         const snapshot = inactiveSnapshot(now);
         changed(snapshot);
         if (screeningChanged) events.emit('scheduleChanged');
+        events.emit('ended', { screeningId, snapshot, completed: Boolean(completed) });
         return snapshot;
     }
 

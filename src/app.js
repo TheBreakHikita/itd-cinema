@@ -7,9 +7,23 @@ const multer = require('multer');
 const { HttpError } = require('./errors');
 const { createPublicRouter } = require('./routes/public');
 const { createAdminRouter } = require('./routes/admin');
+const { createEncoderRouter } = require('./routes/encoder');
 const { getRequestIp } = require('./ip');
 
-function createApp({ config, db, auth, media, screenings, playback, presence, restrictions, bus, afisha }) {
+function createApp({
+    config,
+    db,
+    auth,
+    media,
+    screenings,
+    playback,
+    presence,
+    restrictions,
+    bus,
+    afisha,
+    scheduler = null,
+    encoders = null
+}) {
     fs.mkdirSync(config.mediaDir, { recursive: true });
     fs.mkdirSync(path.join(config.mediaDir, 'afisha', 'posters'), { recursive: true });
     fs.mkdirSync(path.join(config.mediaDir, 'afisha', 'screenings'), { recursive: true });
@@ -79,10 +93,24 @@ function createApp({ config, db, auth, media, screenings, playback, presence, re
         res.send(`window.ITD_CONFIG = ${JSON.stringify({ apiBase: config.selfOrigin || '' })};\n`);
     });
 
+    app.use('/api/encoder', createEncoderRouter({ config, encoders }));
     app.use('/api', createPublicRouter({ db, playback, screenings, auth, restrictions, afisha }));
     app.use(
         '/api/admin',
-        createAdminRouter({ db, config, auth, media, screenings, playback, presence, restrictions, bus, afisha })
+        createAdminRouter({
+            db,
+            config,
+            auth,
+            media,
+            screenings,
+            playback,
+            presence,
+            restrictions,
+            bus,
+            afisha,
+            scheduler,
+            encoders
+        })
     );
 
     app.use(

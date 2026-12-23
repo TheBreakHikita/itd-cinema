@@ -9,6 +9,7 @@ const { createAfishaService } = require('./afisha');
 const { createScreeningsService } = require('./screenings');
 const { createPlayback } = require('./playback');
 const { createScheduler } = require('./scheduler');
+const { createEncodersService } = require('./encoders');
 const { createPresence } = require('./presence');
 const { createRestrictions } = require('./restrictions');
 const { createApp } = require('./app');
@@ -56,11 +57,13 @@ async function buildRuntime(config, { logger = console } = {}) {
     const media = createMediaService({ db, config, HttpError, removePosterFile });
     const screenings = createScreeningsService(db, { mediaBase, removePosterFile });
     const playback = createPlayback(db, { mediaBase });
+    const encoders = createEncodersService({ db, config, logger });
     const presence = createPresence();
     const restrictions = createRestrictions({ db });
     const scheduler = createScheduler({
         db,
         playback,
+        screenings,
         getSettingsFn: () => getSettings(db),
         logger
     });
@@ -68,8 +71,28 @@ async function buildRuntime(config, { logger = console } = {}) {
     playback.on('changed', (snapshot) => bus.emit('playback:changed', snapshot));
     playback.on('scheduleChanged', () => bus.emit('schedule:changed'));
     scheduler.on('changed', () => bus.emit('schedule:changed'));
+    playback.on('ended', (payload) => {
+        try {
+            scheduler.check(Date.now(), { finishedScreeningId: payload && payload.screeningId });
+        } catch (err) {
+            logger.error(`Ошибка запуска следующего фильма: ${err.message}`);
+        }
+    });
 
-    const app = createApp({ config, db, auth, media, screenings, playback, presence, restrictions, bus, afisha });
+    const app = createApp({
+        config,
+        db,
+        auth,
+        media,
+        screenings,
+        playback,
+        presence,
+        restrictions,
+        bus,
+        afisha,
+        scheduler,
+        encoders
+    });
     const server = http.createServer(app);
     server.requestTimeout = 6 * 60 * 60 * 1000;
     server.headersTimeout = 65 * 1000;
@@ -165,6 +188,7 @@ async function buildRuntime(config, { logger = console } = {}) {
         screenings,
         playback,
         scheduler,
+        encoders,
         presence,
         restrictions,
         app,

@@ -77,6 +77,8 @@ function insertScreening(db, mediaId, startsAt, overrides = {}) {
         auto_start: 1,
         title_override: null,
         genre_override: null,
+        queue_after_id: null,
+        queue_position: null,
         status: 'scheduled',
         created_at: now,
         updated_at: now,
@@ -84,8 +86,10 @@ function insertScreening(db, mediaId, startsAt, overrides = {}) {
     };
     const info = db
         .prepare(
-            `INSERT INTO screenings (media_id, starts_at, auto_start, title_override, genre_override, status, created_at, updated_at)
-             VALUES (@media_id, @starts_at, @auto_start, @title_override, @genre_override, @status, @created_at, @updated_at)`
+            `INSERT INTO screenings (media_id, starts_at, auto_start, title_override, genre_override,
+                queue_after_id, queue_position, status, created_at, updated_at)
+             VALUES (@media_id, @starts_at, @auto_start, @title_override, @genre_override,
+                @queue_after_id, @queue_position, @status, @created_at, @updated_at)`
         )
         .run(data);
     return Number(info.lastInsertRowid);
