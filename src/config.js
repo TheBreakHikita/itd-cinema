@@ -64,7 +64,6 @@ function loadConfig(env = process.env) {
         dbPath: env.DB_PATH || path.join(dataDir, 'cinema.sqlite'),
         sessionDays: 7,
         cookieName: 'itd_sid',
-        maxUploadBytes: numberFromEnv(env.MAX_UPLOAD_BYTES, 8 * 1024 * 1024 * 1024),
         uploadChunkBytes: Math.max(1, numberFromEnv(env.UPLOAD_CHUNK_BYTES, 32 * 1024 * 1024)),
         maxHeight: Math.max(144, numberFromEnv(env.MAX_HEIGHT, 1080)),
         minFreeDiskMb: numberFromEnv(env.MIN_FREE_DISK_MB, 2048),
@@ -89,7 +88,6 @@ function loadConfig(env = process.env) {
         encoderMaxAttempts: Math.max(1, numberFromEnv(env.ENCODER_MAX_ATTEMPTS, 3)),
         encoderChunkBytes: Math.max(1024 * 1024, numberFromEnv(env.ENCODER_CHUNK_BYTES, 32 * 1024 * 1024)),
         encoderOnlineWindowMs: Math.max(5000, numberFromEnv(env.ENCODER_ONLINE_WINDOW_MS, 30000)),
-        maxEncodedBytes: Math.max(1, numberFromEnv(env.MAX_ENCODED_BYTES, 2 * 1024 * 1024 * 1024)),
         loginWindowMs: 60 * 1000,
         loginMaxAttempts: 5
     };

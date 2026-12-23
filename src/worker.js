@@ -599,9 +599,6 @@ function validateEncodedOutput(config, sourceProbe, finalProbe, mediaRow, sizeBy
     if (expected > 0 && Math.abs(finalProbe.durationSec - expected) > Math.max(2, expected * 0.02)) {
         problems.push(`длительность ${finalProbe.durationSec.toFixed(2)} с вместо ${expected.toFixed(2)} с`);
     }
-    if (sizeBytes > config.maxEncodedBytes) {
-        problems.push('размер больше допустимого');
-    }
     if (problems.length) {
         throw new Error(`Результат кодирования не прошёл проверку: ${problems.join(', ')}`);
     }
@@ -622,9 +619,6 @@ async function finalizeJob(config, db, encodersService, job, logger = console, s
         throw new Error('Файл результата кодирования не найден');
     }
     const sizeBytes = fs.statSync(output).size;
-    if (sizeBytes > config.maxEncodedBytes) {
-        throw new Error('Результат кодирования слишком большой');
-    }
     const source = job.source_path ? absFromData(config, job.source_path) : null;
     if (!source || !fs.existsSync(source)) throw new Error('Исходный файл для проверки результата не найден');
     const sourceProbe = await probeMedia(config, source, signal);

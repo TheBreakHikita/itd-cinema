@@ -6,7 +6,8 @@ const DEFAULTS = {
     chat_enabled: 'false',
     chat_slow_mode_sec: '0',
     banned_words: '[]',
-    external_encoding_enabled: 'false'
+    external_encoding_enabled: 'false',
+    intro_media_id: ''
 };
 
 const KEY_MAP = {
@@ -17,7 +18,8 @@ const KEY_MAP = {
     chatEnabled: 'chat_enabled',
     chatSlowModeSec: 'chat_slow_mode_sec',
     bannedWords: 'banned_words',
-    externalEncodingEnabled: 'external_encoding_enabled'
+    externalEncodingEnabled: 'external_encoding_enabled',
+    introMediaId: 'intro_media_id'
 };
 
 function getRawSettings(db) {
@@ -42,6 +44,7 @@ function getSettings(db) {
     const raw = getRawSettings(db);
     const grace = Number(raw.auto_start_grace_min);
     const slow = Number(raw.chat_slow_mode_sec);
+    const introMediaId = Number(raw.intro_media_id);
     return {
         siteTitle: raw.site_title,
         hallName: raw.hall_name,
@@ -50,7 +53,8 @@ function getSettings(db) {
         chatEnabled: raw.chat_enabled === 'true',
         chatSlowModeSec: Number.isFinite(slow) ? Math.max(0, Math.min(300, slow)) : 0,
         bannedWords: parseWords(raw.banned_words),
-        externalEncodingEnabled: raw.external_encoding_enabled === 'true'
+        externalEncodingEnabled: raw.external_encoding_enabled === 'true',
+        introMediaId: Number.isInteger(introMediaId) && introMediaId > 0 ? introMediaId : null
     };
 }
 
@@ -69,6 +73,7 @@ function getPublicSettings(db) {
 function serializeSetting(key, value) {
     if (key === 'banned_words') return JSON.stringify(value);
     if (key === 'chat_enabled' || key === 'external_encoding_enabled') return value ? 'true' : 'false';
+    if (key === 'intro_media_id') return value ? String(value) : '';
     if (key === 'auto_start_grace_min' || key === 'chat_slow_mode_sec') return String(value);
     return String(value);
 }

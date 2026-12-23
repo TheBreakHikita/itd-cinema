@@ -48,6 +48,7 @@ function insertMedia(db, overrides = {}) {
         title: 'Тестовый фильм',
         description: '',
         genre: 'Тест',
+        kind: 'movie',
         source_type: 'upload',
         status: 'ready',
         duration_sec: 100,
@@ -59,10 +60,10 @@ function insertMedia(db, overrides = {}) {
     };
     const info = db
         .prepare(
-            `INSERT INTO media (title, title_auto, description, genre, source_type, source_url, original_name,
+            `INSERT INTO media (title, title_auto, description, genre, kind, source_type, source_url, original_name,
                 playback_file, poster_file, duration_sec, width, height, size_bytes, status, progress, error,
                 created_at, updated_at)
-             VALUES (@title, 0, @description, @genre, @source_type, NULL, NULL, @playback_file, @poster_file,
+             VALUES (@title, 0, @description, @genre, @kind, @source_type, NULL, NULL, @playback_file, @poster_file,
                 @duration_sec, 1920, 1080, 1000, @status, 0, NULL, @created_at, @updated_at)`
         )
         .run(row);

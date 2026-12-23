@@ -1,5 +1,6 @@
 const { EventEmitter } = require('events');
 const { HttpError } = require('./errors');
+const { getSettings } = require('./settings');
 
 function clamp(value, min, max) {
     return Math.min(Math.max(value, min), max);
@@ -19,29 +20,54 @@ function createPlayback(db, { mediaBase = '' } = {}) {
             active: false,
             mediaId: null,
             screeningId: null,
+            phase: null,
             isPlaying: false,
             positionSec: 0,
             durationSec: 0,
             updatedAtMs: now,
             serverTimeMs: now,
-            media: null
+            media: null,
+            intro: null
         };
+    }
+
+    function activeIntro() {
+        const settings = getSettings(db);
+        if (!settings.introMediaId) return null;
+        const row = db
+            .prepare(
+                "SELECT * FROM media WHERE id = ? AND kind = 'intro' AND status = 'ready' AND duration_sec > 0"
+            )
+            .get(Number(settings.introMediaId));
+        return row || null;
+    }
+
+    function mediaUrl(row) {
+        return `${base}/media/${row.id}/playback.mp4?v=${row.updated_at}`;
     }
 
     function getSnapshot(now = Date.now()) {
         const row = getRow();
         if (!row) return inactiveSnapshot(now);
         const media = db
-            .prepare('SELECT id, title, description, genre, duration_sec, poster_file, updated_at FROM media WHERE id = ?')
+            .prepare('SELECT * FROM media WHERE id = ?')
             .get(row.media_id);
         if (!media) return inactiveSnapshot(now);
+        const phase = row.phase === 'intro' && row.intro_media_id ? 'intro' : 'feature';
+        const intro = phase === 'intro'
+            ? db.prepare('SELECT * FROM media WHERE id = ?').get(row.intro_media_id) || null
+            : null;
+        if (phase === 'intro' && !intro) return inactiveSnapshot(now);
         const elapsed = row.is_playing ? Math.max(0, now - row.updated_at) / 1000 : 0;
         const duration = Number(row.duration_sec) || 0;
         const pos = clamp(Number(row.position_sec) + elapsed, 0, duration);
+        const streamSource = phase === 'intro' ? intro : media;
+        const posterSource = phase === 'intro' && intro.poster_file ? intro : media;
         return {
             active: true,
             mediaId: row.media_id,
             screeningId: row.screening_id || null,
+            phase,
             isPlaying: Boolean(row.is_playing),
             positionSec: pos,
             durationSec: duration,
@@ -53,15 +79,37 @@ function createPlayback(db, { mediaBase = '' } = {}) {
                 description: media.description,
                 genre: media.genre,
                 durationSec: media.duration_sec,
-                posterUrl: media.poster_file ? `${base}/media/${media.id}/poster.jpg?v=${media.updated_at}` : null,
-                streamUrl: `${base}/media/${media.id}/playback.mp4?v=${media.updated_at}`
-            }
+                posterUrl: posterSource.poster_file
+                    ? `${base}/media/${posterSource.id}/poster.jpg?v=${posterSource.updated_at}`
+                    : null,
+                streamUrl: mediaUrl(streamSource)
+            },
+            intro: phase === 'intro'
+                ? {
+                      id: intro.id,
+                      title: intro.title,
+                      durationSec: intro.duration_sec,
+                      streamUrl: mediaUrl(intro)
+                  }
+                : null
         };
     }
 
-    function start({ mediaId, screeningId = null }, now = Date.now()) {
+    function transitionToFeature(row, now) {
+        const movie = db.prepare('SELECT duration_sec FROM media WHERE id = ?').get(row.media_id);
+        const movieDuration = Number(movie && movie.duration_sec) || 0;
+        db.prepare(
+            `UPDATE playback
+             SET phase = 'feature', intro_media_id = NULL, position_sec = 0, updated_at = ?, duration_sec = ?
+             WHERE id = 1`
+        ).run(now, movieDuration);
+    }
+
+    function start({ mediaId, screeningId = null, continueShow = false }, now = Date.now()) {
         const media = db.prepare('SELECT * FROM media WHERE id = ?').get(Number(mediaId));
-        if (!media) throw new HttpError(404, 'MEDIA_NOT_FOUND', 'Фильм не найден');
+        if (!media || (media.kind || 'movie') !== 'movie') {
+            throw new HttpError(404, 'MEDIA_NOT_FOUND', 'Фильм не найден');
+        }
         if (media.status !== 'ready') {
             throw new HttpError(409, 'MEDIA_NOT_READY', 'Фильм ещё не готов к показу');
         }
@@ -81,8 +129,12 @@ function createPlayback(db, { mediaBase = '' } = {}) {
             }
         }
 
+        const previous = getRow();
+        const intro = !continueShow && !previous ? activeIntro() : null;
+        const phase = intro ? 'intro' : 'feature';
+        const phaseDuration = intro ? Number(intro.duration_sec) : duration;
+
         const tx = db.transaction(() => {
-            const previous = getRow();
             if (previous && previous.screening_id && previous.screening_id !== (screeningId || null)) {
                 db.prepare(
                     "UPDATE screenings SET status = 'completed', updated_at = ? WHERE id = ? AND status = 'playing'"
@@ -103,16 +155,18 @@ function createPlayback(db, { mediaBase = '' } = {}) {
                 }
             }
             db.prepare(
-                `INSERT INTO playback (id, media_id, screening_id, is_playing, position_sec, updated_at, duration_sec)
-                 VALUES (1, ?, ?, 1, 0, ?, ?)
+                `INSERT INTO playback (id, media_id, screening_id, intro_media_id, phase, is_playing, position_sec, updated_at, duration_sec)
+                 VALUES (1, ?, ?, ?, ?, 1, 0, ?, ?)
                  ON CONFLICT(id) DO UPDATE SET
                     media_id = excluded.media_id,
                     screening_id = excluded.screening_id,
+                    intro_media_id = excluded.intro_media_id,
+                    phase = excluded.phase,
                     is_playing = 1,
                     position_sec = 0,
                     updated_at = excluded.updated_at,
                     duration_sec = excluded.duration_sec`
-            ).run(media.id, screening ? screening.id : null, now, duration);
+            ).run(media.id, screening ? screening.id : null, intro ? intro.id : null, phase, now, phaseDuration);
         });
         tx();
         const snapshot = getSnapshot(now);
@@ -138,7 +192,9 @@ function createPlayback(db, { mediaBase = '' } = {}) {
         const row = getRow();
         if (!row) throw new HttpError(409, 'NOT_PLAYING', 'Сейчас ничего не показывается');
         const snapshot = getSnapshot(now);
-        if (snapshot.durationSec > 0 && snapshot.positionSec >= snapshot.durationSec) {
+        if (snapshot.phase === 'intro' && snapshot.durationSec > 0 && snapshot.positionSec >= snapshot.durationSec) {
+            transitionToFeature(row, now);
+        } else if (snapshot.phase === 'feature' && snapshot.durationSec > 0 && snapshot.positionSec >= snapshot.durationSec) {
             db.prepare('UPDATE playback SET position_sec = 0, is_playing = 1, updated_at = ? WHERE id = 1').run(now);
         } else {
             db.prepare('UPDATE playback SET is_playing = 1, updated_at = ? WHERE id = 1').run(now);
@@ -177,6 +233,18 @@ function createPlayback(db, { mediaBase = '' } = {}) {
         if (!row) throw new HttpError(409, 'NOT_PLAYING', 'Сейчас ничего не показывается');
         const duration = Number(row.duration_sec) || 0;
         const target = clamp(Number(positionSec), 0, duration);
+        if (row.phase === 'intro') {
+            if (row.is_playing && duration > 0 && target >= duration) {
+                transitionToFeature(row, now);
+                const next = getSnapshot(now);
+                changed(next);
+                return next;
+            }
+            db.prepare('UPDATE playback SET position_sec = ?, updated_at = ? WHERE id = 1').run(target, now);
+            const next = getSnapshot(now);
+            changed(next);
+            return next;
+        }
         if (row.is_playing && duration > 0 && target >= duration) {
             return finish(now);
         }
@@ -194,6 +262,11 @@ function createPlayback(db, { mediaBase = '' } = {}) {
         if (duration <= 0) return false;
         const pos = Number(row.position_sec) + Math.max(0, now - row.updated_at) / 1000;
         if (pos >= duration) {
+            if (row.phase === 'intro') {
+                transitionToFeature(row, now);
+                changed(getSnapshot(now));
+                return true;
+            }
             finish(now);
             return true;
         }

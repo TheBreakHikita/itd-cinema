@@ -3229,3 +3229,50 @@ body.viewer-page.keyboard-open .chat-messages {
         flex-direction: column;
     }
 }
+
+/* ===== Место на VPS и видео перед показом ===== */
+.storage-panel {
+    margin-bottom: 16px;
+}
+
+.storage-info {
+    margin-bottom: 10px;
+    font-size: 15px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.storage-bar {
+    height: 9px;
+    margin-bottom: 8px;
+}
+
+.progress-fill.storage-low {
+    background: linear-gradient(90deg, #ff9f0a, #ff453a);
+}
+
+#storage-hint {
+    margin: 0;
+}
+
+.intro-title-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+#intro-panel .form-stack {
+    margin-bottom: 8px;
+}
+
+#intro-panel .table-wrap {
+    margin-top: 12px;
+}
+
+@media (max-width: 700px) {
+    .data-table td[data-label="Видео"] .media-film {
+        min-width: 0;
+        max-width: none;
+    }
+}

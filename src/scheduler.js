@@ -48,14 +48,14 @@ function createScheduler({
         );
     }
 
-    function tryStartQueued(candidate, now) {
+    function tryStartQueued(candidate, now, continueShow = false) {
         if (candidate.media_status !== 'ready' || !(Number(candidate.media_duration) > 0)) {
             logger.error(`Не удалось запустить фильм из очереди ${candidate.id}: фильм не готов`);
             screeningsService.failQueuedItem(candidate.id, 'missed', now);
             return 'failed';
         }
         try {
-            playback.start({ mediaId: candidate.media_id, screeningId: candidate.id }, now);
+            playback.start({ mediaId: candidate.media_id, screeningId: candidate.id, continueShow }, now);
             return 'started';
         } catch (err) {
             logger.error(`Не удалось автоматически запустить фильм из очереди ${candidate.id}: ${err.message}`);
@@ -64,9 +64,10 @@ function createScheduler({
         }
     }
 
-    function check(now = Date.now(), { finishedScreeningId = null } = {}) {
+    function check(now = Date.now(), { finishedScreeningId = null, continueShow = false } = {}) {
         let changed = false;
         let started = false;
+        const continuing = Boolean(continueShow || finishedScreeningId);
 
         for (let attempt = 0; attempt < 20; attempt += 1) {
             const snapshot = playback.getSnapshot(now);
@@ -74,7 +75,7 @@ function createScheduler({
             const candidate =
                 findAnchoredCandidate(finishedScreeningId) || findGeneralQueueCandidate();
             if (!candidate) break;
-            const result = tryStartQueued(candidate, now);
+            const result = tryStartQueued(candidate, now, continuing);
             if (result === 'started') {
                 started = true;
                 changed = true;
@@ -107,7 +108,7 @@ function createScheduler({
             const candidate = due.find((s) => s.media_status === 'ready' && Number(s.media_duration) > 0);
             if (candidate) {
                 try {
-                    playback.start({ mediaId: candidate.media_id, screeningId: candidate.id }, now);
+                    playback.start({ mediaId: candidate.media_id, screeningId: candidate.id, continueShow: continuing }, now);
                     events.emit('changed');
                     return true;
                 } catch (err) {

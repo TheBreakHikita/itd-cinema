@@ -143,7 +143,6 @@ function createAdminRouter({
     const upload = multer({
         storage,
         limits: {
-            fileSize: config.maxUploadBytes,
             files: 1,
             fields: 10,
             fieldSize: 16 * 1024
@@ -368,6 +367,7 @@ function createAdminRouter({
     router.get('/state', (req, res) => {
         const now = Date.now();
         restrictions.purgeExpired(now);
+        const usage = media.diskUsage ? media.diskUsage(config.dataDir) : null;
         res.json({
             serverTimeMs: now,
             admin: req.admin,
@@ -377,6 +377,13 @@ function createAdminRouter({
             users: presence.list(),
             restrictions: restrictions.listActive(now),
             media: media.listMedia(),
+            intros: media.listIntros ? media.listIntros() : [],
+            storage: {
+                totalBytes: usage ? usage.totalBytes : null,
+                freeBytes: usage ? usage.freeBytes : null,
+                usedBytes: usage ? usage.usedBytes : null,
+                minFreeBytes: config.minFreeDiskMb * 1024 * 1024
+            },
             screenings: screenings.listAll(),
             queue: screenings.listQueue(),
             encoders: encoders ? encoders.listEncoders(now) : [],
@@ -395,6 +402,15 @@ function createAdminRouter({
             const parsed = settingsPatchSchema.safeParse(req.body);
             if (!parsed.success) {
                 throw new HttpError(400, 'VALIDATION_ERROR', formatZodError(parsed.error));
+            }
+            if (parsed.data.introMediaId !== undefined && parsed.data.introMediaId !== null) {
+                const intro = media.getMediaRow(parsed.data.introMediaId);
+                if (!intro || intro.kind !== 'intro') {
+                    throw new HttpError(400, 'BAD_INTRO', 'Выбранное видео не найдено среди вступлений');
+                }
+                if (intro.status !== 'ready' || !(Number(intro.duration_sec) > 0)) {
+                    throw new HttpError(409, 'INTRO_NOT_READY', 'Видео перед показом ещё не готово');
+                }
             }
             let settings = updateSettings(db, parsed.data);
             if (encoders && parsed.data.externalEncodingEnabled !== undefined) {
@@ -492,6 +508,7 @@ function createAdminRouter({
                     filePath: file.path,
                     originalName,
                     extension,
+                    kind: parsed.data.kind || 'movie',
                     fields: {
                         title: parsed.data.title || '',
                         genre: parsed.data.genre || '',
@@ -522,14 +539,11 @@ function createAdminRouter({
             if (!parsed.success) {
                 throw new HttpError(400, 'VALIDATION_ERROR', formatZodError(parsed.error));
             }
-            const { name, size, title, genre, description } = parsed.data;
+            const { name, size, kind, title, genre, description } = parsed.data;
             const originalName = decodeOriginalName(name);
             const extension = extractExtension(originalName);
             if (!extension) {
                 throw new HttpError(400, 'BAD_FILE_TYPE', 'Недопустимый формат видеофайла');
-            }
-            if (size > config.maxUploadBytes) {
-                throw new HttpError(413, 'FILE_TOO_LARGE', 'Файл слишком большой для загрузки на сервер');
             }
             media.assertDiskSpace(size);
             const uploadId = crypto.randomUUID();
@@ -541,6 +555,7 @@ function createAdminRouter({
                 adminId: req.admin.id,
                 originalName,
                 extension,
+                kind: kind || 'movie',
                 size,
                 chunkSize: uploadChunkBytes,
                 totalChunks,
@@ -627,6 +642,7 @@ function createAdminRouter({
                         filePath: finalPath,
                         originalName: meta.originalName,
                         extension: meta.extension,
+                        kind: meta.kind || 'movie',
                         fields: meta.fields || {},
                         sizeBytes: meta.size
                     });
@@ -736,7 +752,12 @@ function createAdminRouter({
         '/media/:id',
         asyncHandler(async (req, res) => {
             const id = parseId(req.params.id);
+            const row = media.getMediaRow(id);
             media.deleteMedia(id);
+            if (row && row.kind === 'intro' && getSettings(db).introMediaId === id) {
+                updateSettings(db, { introMediaId: null });
+                bus.emit('settings:changed');
+            }
             bus.emit('admin:refresh');
             bus.emit('schedule:changed');
             res.json({ ok: true });

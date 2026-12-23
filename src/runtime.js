@@ -73,7 +73,10 @@ async function buildRuntime(config, { logger = console } = {}) {
     scheduler.on('changed', () => bus.emit('schedule:changed'));
     playback.on('ended', (payload) => {
         try {
-            scheduler.check(Date.now(), { finishedScreeningId: payload && payload.screeningId });
+            scheduler.check(Date.now(), {
+                finishedScreeningId: payload && payload.screeningId,
+                continueShow: true
+            });
         } catch (err) {
             logger.error(`Ошибка запуска следующего фильма: ${err.message}`);
         }
@@ -104,7 +107,7 @@ async function buildRuntime(config, { logger = console } = {}) {
     function mediaSignatures() {
         const rows = db
             .prepare(
-                'SELECT id, status, progress, title, poster_file, duration_sec, updated_at, cancel_requested FROM media ORDER BY id'
+                'SELECT id, status, progress, title, poster_file, duration_sec, updated_at, cancel_requested, kind FROM media ORDER BY id'
             )
             .all();
         return {
@@ -115,7 +118,7 @@ async function buildRuntime(config, { logger = console } = {}) {
                 )
                 .join('|'),
             schedule: rows
-                .filter((r) => r.status === 'ready')
+                .filter((r) => r.status === 'ready' && (r.kind || 'movie') === 'movie')
                 .map((r) => `${r.id}:${r.title}:${r.poster_file}:${r.updated_at}`)
                 .join('|')
         };

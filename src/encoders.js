@@ -610,9 +610,6 @@ function createEncodersService({ db, config, logger = console }) {
         if (!Number.isFinite(bytes) || bytes <= 0) {
             throw new HttpError(400, 'BAD_OUTPUT_SIZE', 'Некорректный размер результата');
         }
-        if (bytes > config.maxEncodedBytes) {
-            throw new HttpError(413, 'OUTPUT_TOO_LARGE', 'Результат кодирования слишком большой');
-        }
         const hash = String(sha256 || '').toLowerCase();
         if (!/^[a-f0-9]{64}$/.test(hash)) {
             throw new HttpError(400, 'BAD_OUTPUT_HASH', 'Некорректная контрольная сумма результата');

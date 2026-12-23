@@ -97,6 +97,7 @@
     };
     let desired = null;
     let currentStreamUrl = '';
+    let currentMediaId = null;
     let chatErrorTimer = null;
     let gateVisible = false;
     let mutedRestriction = null;
@@ -1020,6 +1021,7 @@
         desired = state;
         if (!state || !state.active) {
             resetLocalPause();
+            currentMediaId = null;
             hideGate();
             showLoading(false);
             videoWrap.classList.remove('is-active');
@@ -1041,28 +1043,41 @@
         }
 
         const media = state.media || {};
+        const isIntro = state.phase === 'intro';
         videoIdle.classList.add('hidden');
         videoWrap.classList.add('is-active');
-        nowTitle.textContent = media.title || 'Фильм';
+        nowTitle.textContent = isIntro ? 'Вступление' : media.title || 'Фильм';
         const metaParts = [];
-        if (media.genre) metaParts.push(media.genre);
+        if (isIntro) metaParts.push(`Скоро: ${media.title || 'фильм'}`);
+        else if (media.genre) metaParts.push(media.genre);
         if (state.durationSec) metaParts.push(formatDuration(state.durationSec));
         metaParts.push(settings.hallName);
         nowMeta.textContent = metaParts.join(' · ');
-        nowStatus.textContent = state.isPlaying ? 'Идёт показ' : 'Пауза';
+        nowStatus.textContent = isIntro
+            ? state.isPlaying
+                ? 'Вступление'
+                : 'Пауза'
+            : state.isPlaying
+              ? 'Идёт показ'
+              : 'Пауза';
         nowStatus.className = `badge ${state.isPlaying ? 'badge-live' : 'badge-paused'}`;
 
+        const sameMedia = currentMediaId !== null && currentMediaId === state.mediaId;
         if (media.streamUrl && media.streamUrl !== currentStreamUrl) {
-            resetLocalPause();
+            if (!sameMedia) resetLocalPause();
             currentStreamUrl = media.streamUrl;
+            currentMediaId = state.mediaId;
             hideGate();
             video.pause();
             video.poster = assetUrl(media.posterUrl) || '';
             video.src = assetUrl(media.streamUrl);
             video.load();
             showLoading(true);
-        } else if (media.posterUrl && video.poster !== assetUrl(media.posterUrl) && video.readyState < 1) {
-            video.poster = assetUrl(media.posterUrl);
+        } else {
+            currentMediaId = state.mediaId;
+            if (media.posterUrl && video.poster !== assetUrl(media.posterUrl) && video.readyState < 1) {
+                video.poster = assetUrl(media.posterUrl);
+            }
         }
         if (!state.isPlaying) hideGate();
         updatePlayerControls();

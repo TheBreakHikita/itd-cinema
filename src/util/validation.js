@@ -30,6 +30,7 @@ const loginSchema = z.object({
 });
 
 const mediaFieldsSchema = z.object({
+    kind: z.enum(['movie', 'intro']).optional().default('movie'),
     title: optionalText(120),
     genre: optionalText(60),
     description: optionalText(2000)
@@ -38,6 +39,7 @@ const mediaFieldsSchema = z.object({
 const uploadInitSchema = z.object({
     name: z.string().trim().min(1).max(255),
     size: z.coerce.number().int().positive(),
+    kind: z.enum(['movie', 'intro']).optional().default('movie'),
     title: optionalText(120),
     genre: optionalText(60),
     description: optionalText(2000)
@@ -108,6 +110,10 @@ const settingsPatchSchema = z.object({
     chatEnabled: booleanField.optional(),
     chatSlowModeSec: z.coerce.number().int().min(0).max(300).optional(),
     externalEncodingEnabled: booleanField.optional(),
+    introMediaId: z.preprocess(
+        (value) => (value === undefined ? undefined : value === null || value === '' ? null : value),
+        z.union([z.coerce.number().int().positive(), z.null()]).optional()
+    ),
     bannedWords: z.preprocess((value) => {
         if (typeof value === 'string') {
             return value

@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS media (
     title_auto INTEGER NOT NULL DEFAULT 0,
     description TEXT NOT NULL DEFAULT '',
     genre TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'movie' CHECK (kind IN ('movie', 'intro')),
     source_type TEXT NOT NULL CHECK (source_type IN ('upload', 'youtube')),
     source_url TEXT,
     original_name TEXT,
@@ -69,6 +70,8 @@ CREATE TABLE IF NOT EXISTS playback (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE RESTRICT,
     screening_id INTEGER REFERENCES screenings(id) ON DELETE SET NULL,
+    intro_media_id INTEGER REFERENCES media(id) ON DELETE SET NULL,
+    phase TEXT NOT NULL DEFAULT 'feature' CHECK (phase IN ('intro', 'feature')),
     is_playing INTEGER NOT NULL DEFAULT 0,
     position_sec REAL NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL,
@@ -181,6 +184,15 @@ function migrate(db) {
         }
         if (!hasColumn(db, 'screenings', 'queue_position')) {
             db.exec('ALTER TABLE screenings ADD COLUMN queue_position INTEGER');
+        }
+        if (!hasColumn(db, 'media', 'kind')) {
+            db.exec("ALTER TABLE media ADD COLUMN kind TEXT NOT NULL DEFAULT 'movie'");
+        }
+        if (!hasColumn(db, 'playback', 'phase')) {
+            db.exec("ALTER TABLE playback ADD COLUMN phase TEXT NOT NULL DEFAULT 'feature'");
+        }
+        if (!hasColumn(db, 'playback', 'intro_media_id')) {
+            db.exec('ALTER TABLE playback ADD COLUMN intro_media_id INTEGER REFERENCES media(id) ON DELETE SET NULL');
         }
         db.exec(
             'CREATE INDEX IF NOT EXISTS idx_screenings_queue_after ON screenings(queue_after_id);' +

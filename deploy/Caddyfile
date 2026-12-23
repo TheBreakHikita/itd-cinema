@@ -1,10 +1,6 @@
 __DOMAIN__ {
     encode zstd gzip
 
-    request_body {
-        max_size 8GB
-    }
-
     header {
         -Server
         Strict-Transport-Security "max-age=15552000"

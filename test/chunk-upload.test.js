@@ -90,8 +90,8 @@ test('Chunk upload: повторная часть перезаписываетс
     }
 });
 
-test('Chunk upload: неверный размер части, лимит файла и отмена', async () => {
-    const runtime = await makeRuntime({ UPLOAD_CHUNK_BYTES: '4', MAX_UPLOAD_BYTES: '12' });
+test('Chunk upload: неверный размер части, отсутствие лимита размера и отмена', async () => {
+    const runtime = await makeRuntime({ UPLOAD_CHUNK_BYTES: '4' });
     try {
         const anon = request(runtime.app);
         const anonInit = await anon.post('/api/admin/media/upload/init').send({ name: 'a.mp4', size: 4 });
@@ -100,9 +100,14 @@ test('Chunk upload: неверный размер части, лимит фай�
         const agent = request.agent(runtime.app);
         await login(agent);
 
-        const tooBig = await agent.post('/api/admin/media/upload/init').send({ name: 'a.mp4', size: 13 });
-        assert.equal(tooBig.status, 413);
-        assert.equal(tooBig.body.error.code, 'FILE_TOO_LARGE');
+        const oldLimitBytes = 8 * 1024 * 1024 * 1024;
+        const big = await agent
+            .post('/api/admin/media/upload/init')
+            .send({ name: 'big.mp4', size: oldLimitBytes + 1, title: 'Большой фильм' });
+        assert.equal(big.status, 201);
+        assert.ok(big.body.totalChunks > 1);
+        const bigCancel = await agent.delete(`/api/admin/media/upload/${big.body.uploadId}`);
+        assert.equal(bigCancel.status, 200);
 
         const badExt = await agent.post('/api/admin/media/upload/init').send({ name: 'a.txt', size: 4 });
         assert.equal(badExt.status, 400);

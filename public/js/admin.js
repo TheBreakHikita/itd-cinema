@@ -74,6 +74,23 @@
     const mediaList = $('#media-list');
     const mediaCount = $('#media-count');
 
+    const storageStatus = $('#storage-status');
+    const storageInfo = $('#storage-info');
+    const storageBarFill = $('#storage-bar-fill');
+    const storageHint = $('#storage-hint');
+
+    const introForm = $('#intro-upload-form');
+    const introFile = $('#intro-file');
+    const introTitle = $('#intro-title');
+    const introBtn = $('#intro-upload-btn');
+    const introProgress = $('#intro-progress');
+    const introBar = $('#intro-bar');
+    const introProgressText = $('#intro-progress-text');
+    const introCancelBtn = $('#intro-cancel-btn');
+    const introList = $('#intro-list');
+    const introSelectedLabel = $('#intro-selected-label');
+    const introClearBtn = $('#intro-clear-btn');
+
     const editModal = $('#edit-modal');
     const editForm = $('#edit-form');
     const editId = $('#edit-id');
@@ -330,6 +347,8 @@
         renderPlayback();
         renderUsers();
         renderRestrictions();
+        renderStorage();
+        renderIntros();
         renderMedia();
         renderScreenings();
         renderQueue();
@@ -579,9 +598,14 @@
         }
         liveStateBadge.textContent = snap.isPlaying ? 'Идёт показ' : 'Пауза';
         liveStateBadge.className = `badge ${snap.isPlaying ? 'badge-live' : 'badge-paused'}`;
-        liveTitle.textContent = snap.media ? snap.media.title : 'Фильм';
+        const isIntro = snap.phase === 'intro';
+        liveTitle.textContent = isIntro ? 'Вступление' : snap.media ? snap.media.title : 'Фильм';
         const meta = [];
-        if (snap.media && snap.media.genre) meta.push(snap.media.genre);
+        if (isIntro && snap.media) {
+            meta.push(`Перед фильмом «${snap.media.title}»`);
+        } else if (snap.media && snap.media.genre) {
+            meta.push(snap.media.genre);
+        }
         meta.push(`Длительность ${formatDuration(snap.durationSec)}`);
         if (snap.screeningId) meta.push(`Сеанс #${snap.screeningId}`);
         liveMeta.textContent = meta.join(' · ');
@@ -956,6 +980,246 @@
         }
     });
 
+    // --- Место на диске и видео перед показом ---
+    function formatStorageBytes(value) {
+        const n = Number(value);
+        if (!Number.isFinite(n) || n < 0) return '—';
+        if (n === 0) return '0 Б';
+        return formatBytes(n);
+    }
+
+    function renderStorage() {
+        if (!state) return;
+        const storage = state.storage || {};
+        const hasData =
+            storage.totalBytes !== null &&
+            storage.totalBytes !== undefined &&
+            storage.freeBytes !== null &&
+            storage.freeBytes !== undefined &&
+            storage.usedBytes !== null &&
+            storage.usedBytes !== undefined;
+        const minFree = Number(storage.minFreeBytes) || 0;
+        if (!hasData) {
+            storageStatus.textContent = 'Нет данных';
+            storageStatus.className = 'badge badge-idle';
+            storageInfo.textContent = 'Сервер не смог определить свободное место на диске.';
+            storageBarFill.style.width = '0%';
+            storageBarFill.classList.remove('storage-low');
+            storageHint.textContent = minFree
+                ? `Резерв свободного места: ${formatStorageBytes(minFree)}.`
+                : '';
+            return;
+        }
+        const total = Number(storage.totalBytes);
+        const free = Number(storage.freeBytes);
+        const used = Number(storage.usedBytes);
+        const low = free < minFree;
+        const usedPercent = total > 0 ? Math.round((used / total) * 100) : 0;
+        storageStatus.textContent = low ? 'Мало места' : 'Достаточно';
+        storageStatus.className = `badge ${low ? 'badge-paused' : 'badge-live'}`;
+        storageInfo.textContent = `Свободно ${formatStorageBytes(free)} из ${formatStorageBytes(total)} · занято ${formatStorageBytes(used)}`;
+        storageBarFill.style.width = `${Math.min(100, Math.max(0, usedPercent))}%`;
+        storageBarFill.classList.toggle('storage-low', low);
+        storageHint.textContent = low
+            ? `Свободного места меньше резерва (${formatStorageBytes(minFree)}). Новые загрузки и обработка могут быть остановлены.`
+            : `Резерв свободного места: ${formatStorageBytes(minFree)}. Размер загружаемых файлов ограничен только свободным местом на диске.`;
+    }
+
+    function renderIntros() {
+        if (!state) return;
+        const items = state.intros || [];
+        const selectedId = state.settings ? Number(state.settings.introMediaId) || null : null;
+        const selected = selectedId ? items.find((item) => item.id === selectedId) : null;
+        introSelectedLabel.textContent = selected
+            ? `Выбрано: ${selected.title}`
+            : selectedId
+              ? 'Выбранное видео не найдено'
+              : 'Вступление не выбрано';
+        introClearBtn.disabled = !selectedId;
+        introList.textContent = '';
+        if (!items.length) {
+            introList.appendChild(emptyRow(4, 'Видео перед показом ещё не загружено.'));
+            return;
+        }
+        for (const item of items) {
+            const tr = document.createElement('tr');
+            tr.dataset.mediaId = String(item.id);
+
+            const tdFilm = document.createElement('td');
+            tdFilm.dataset.label = 'Видео';
+            const filmWrap = makeEl('div', 'media-film');
+            const poster = makeEl('div', 'media-poster');
+            if (item.posterUrl) {
+                const img = document.createElement('img');
+                img.src = assetUrl(item.posterUrl);
+                img.alt = '';
+                img.loading = 'lazy';
+                poster.appendChild(img);
+            } else {
+                poster.textContent = 'ИТД';
+            }
+            const filmText = makeEl('div', 'media-film-text');
+            const titleLine = makeEl('div', 'intro-title-line');
+            titleLine.appendChild(makeEl('strong', '', item.title));
+            if (item.id === selectedId) {
+                titleLine.appendChild(makeEl('span', 'badge badge-live', 'Выбрано'));
+            }
+            filmText.appendChild(titleLine);
+            if (item.originalName) {
+                const info = makeEl('span', 'muted small source-info', item.originalName);
+                info.title = item.originalName;
+                filmText.appendChild(info);
+            }
+            filmWrap.append(poster, filmText);
+            tdFilm.appendChild(filmWrap);
+
+            const tdParams = document.createElement('td');
+            tdParams.dataset.label = 'Параметры';
+            const paramParts = [];
+            if (item.durationSec) paramParts.push(formatDuration(item.durationSec));
+            if (item.sizeBytes) paramParts.push(formatBytes(item.sizeBytes));
+            if (item.width && item.height) paramParts.push(`${item.width}×${item.height}`);
+            tdParams.appendChild(makeEl('span', 'small', paramParts.join(' · ') || '—'));
+
+            const tdStatus = document.createElement('td');
+            tdStatus.dataset.label = 'Статус';
+            tdStatus.appendChild(makeBadge(statusLabel(item.status), item.status));
+            if (item.status === 'queued' || item.status === 'processing') {
+                const progressWrap = makeEl('div', 'media-progress');
+                const bar = makeEl('div', 'progress-bar');
+                const fill = makeEl('div', 'progress-fill');
+                fill.style.width = `${Math.max(0, Math.min(100, Number(item.progress) || 0))}%`;
+                bar.appendChild(fill);
+                progressWrap.appendChild(bar);
+                progressWrap.appendChild(makeEl('span', 'muted small', `${Number(item.progress) || 0}%`));
+                tdStatus.appendChild(progressWrap);
+                if (item.status === 'processing' && item.encodeState) {
+                    let encoderText = '';
+                    if (item.encodeState === 'ready') encoderText = 'Ожидает кодирования';
+                    else if (item.encoderName) encoderText = `Кодирует: ${item.encoderName}`;
+                    else encoderText = 'Кодирует: VPS';
+                    tdStatus.appendChild(makeEl('div', 'muted small encoder-owner', encoderText));
+                }
+            }
+            if (item.status === 'failed' && item.error) {
+                const err = makeEl('div', 'media-error small', item.error);
+                err.title = item.error;
+                tdStatus.appendChild(err);
+            }
+
+            const tdActions = document.createElement('td');
+            tdActions.dataset.label = 'Действия';
+            const actions = makeEl('div', 'row-actions');
+            if (item.status === 'ready') {
+                actions.appendChild(
+                    makeButton(item.id === selectedId ? 'Выбрано' : 'Выбрать', {
+                        action: 'select-intro',
+                        id: item.id,
+                        className: item.id === selectedId ? 'btn btn-secondary btn-small' : 'btn btn-primary btn-small',
+                        disabled: item.id === selectedId
+                    })
+                );
+            }
+            if (item.status === 'failed') {
+                actions.appendChild(makeButton('Повторить', { action: 'retry', id: item.id }));
+            }
+            if (item.status === 'queued' || item.status === 'processing') {
+                actions.appendChild(
+                    makeButton(item.cancelRequested ? 'Отмена…' : 'Отменить загрузку', {
+                        action: 'cancel',
+                        id: item.id,
+                        className: 'btn btn-danger btn-small',
+                        disabled: Boolean(item.cancelRequested)
+                    })
+                );
+            } else {
+                actions.appendChild(
+                    makeButton('Удалить', {
+                        action: 'delete',
+                        id: item.id,
+                        className: 'btn btn-danger btn-small'
+                    })
+                );
+            }
+            tdActions.appendChild(actions);
+
+            tr.append(tdFilm, tdParams, tdStatus, tdActions);
+            introList.appendChild(tr);
+        }
+    }
+
+    introList.addEventListener('click', async (e) => {
+        const btn = e.target.closest('button[data-action]');
+        if (!btn) return;
+        const id = Number(btn.dataset.id);
+        const item = (state.intros || []).find((m) => m.id === id);
+        if (!item) return;
+        const action = btn.dataset.action;
+        if (action === 'select-intro') {
+            try {
+                const data = await api('/api/admin/settings', {
+                    method: 'PATCH',
+                    body: { introMediaId: id }
+                });
+                state.settings = data.settings;
+                renderIntros();
+                showToast(`Видео перед показом: «${item.title}»`, 'success');
+                refreshState();
+            } catch (err) {
+                await handleError(err, 'Не удалось выбрать видео');
+            }
+        } else if (action === 'retry') {
+            try {
+                await api(`/api/admin/media/${id}/retry`, { method: 'POST' });
+                showToast('Видео возвращено в очередь обработки', 'success');
+                refreshState();
+            } catch (err) {
+                await handleError(err, 'Не удалось повторить обработку');
+            }
+        } else if (action === 'cancel') {
+            if (!confirm(`Отменить загрузку «${item.title}»? Временные файлы и запись будут удалены.`)) return;
+            try {
+                const result = await api(`/api/admin/media/${id}/cancel`, { method: 'POST' });
+                showToast(
+                    result.removed ? 'Загрузка отменена' : 'Отмена загрузки запрошена, останавливаем обработку…',
+                    'success'
+                );
+                refreshState();
+            } catch (err) {
+                await handleError(err, 'Не удалось отменить загрузку');
+            }
+        } else if (action === 'delete') {
+            const isSelected = state.settings && Number(state.settings.introMediaId) === id;
+            const message = isSelected
+                ? `Удалить видео «${item.title}»? Оно выбрано для показа — выбор будет снят.`
+                : `Удалить видео «${item.title}»? Файлы будут удалены с сервера.`;
+            if (!confirm(message)) return;
+            try {
+                await api(`/api/admin/media/${id}`, { method: 'DELETE' });
+                showToast('Видео удалено', 'success');
+                refreshState();
+            } catch (err) {
+                await handleError(err, 'Не удалось удалить видео');
+            }
+        }
+    });
+
+    introClearBtn.addEventListener('click', async () => {
+        if (introClearBtn.disabled) return;
+        try {
+            const data = await api('/api/admin/settings', {
+                method: 'PATCH',
+                body: { introMediaId: null }
+            });
+            state.settings = data.settings;
+            renderIntros();
+            showToast('Показ без вступления', 'success');
+            refreshState();
+        } catch (err) {
+            await handleError(err, 'Не удалось снять выбор');
+        }
+    });
+
     // --- Медиатека ---
     function renderMedia() {
         mediaList.textContent = '';
@@ -1170,11 +1434,9 @@
         }
     });
 
-    uploadCancelBtn.addEventListener('click', () => {
-        if (!activeUploadXhr && !activeUploadId && !uploadBtn.disabled) return;
+    function cancelActiveUpload() {
+        if (!activeUploadXhr && !activeUploadId) return false;
         uploadCancelled = true;
-        uploadCancelBtn.disabled = true;
-        uploadProgressText.textContent = 'Отмена загрузки…';
         if (activeUploadXhr) {
             try {
                 activeUploadXhr.abort();
@@ -1182,29 +1444,11 @@
                 // ignore
             }
         }
-    });
+        return true;
+    }
 
-    uploadForm.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        if (activeUploadXhr || activeUploadId || uploadBtn.disabled) return;
-        const file = uploadFile.files && uploadFile.files[0];
-        if (!file) {
-            showToast('Выберите видеофайл', 'error');
-            return;
-        }
-        const fields = {
-            title: uploadTitle.value.trim(),
-            genre: uploadGenre.value.trim(),
-            description: uploadDescription.value.trim()
-        };
-
+    async function uploadFileChunked(file, fields, ui) {
         uploadCancelled = false;
-        uploadBtn.disabled = true;
-        uploadCancelBtn.disabled = false;
-        uploadProgress.classList.remove('hidden');
-        uploadBar.style.width = '0%';
-        uploadProgressText.textContent = 'Загрузка файла: 0%';
-
         let uploadId = null;
         try {
             const init = await api('/api/admin/media/upload/init', {
@@ -1227,35 +1471,27 @@
                         await sendUploadChunk(uploadId, index, blob, (loaded) => {
                             if (uploadCancelled) return;
                             const percent = Math.min(100, Math.round(((uploaded + loaded) / file.size) * 100));
-                            uploadBar.style.width = `${percent}%`;
-                            uploadProgressText.textContent = `Загрузка файла: ${percent}%`;
+                            ui.setProgress(percent, `Загрузка файла: ${percent}%`);
                         });
                         break;
                     } catch (err) {
                         if (err && err.cancelled) throw err;
                         attempt += 1;
                         if (attempt >= 3 || uploadCancelled) throw err;
-                        uploadProgressText.textContent = `Сбой загрузки части ${index + 1}. Повторная попытка ${attempt} из 2…`;
+                        ui.setText(`Сбой загрузки части ${index + 1}. Повторная попытка ${attempt} из 2…`);
                         await delay(1000 * attempt);
                     }
                 }
                 uploaded = end;
                 const percent = Math.min(100, Math.round((uploaded / file.size) * 100));
-                uploadBar.style.width = `${percent}%`;
-                uploadProgressText.textContent = `Загрузка файла: ${percent}%`;
+                ui.setProgress(percent, `Загрузка файла: ${percent}%`);
             }
             if (uploadCancelled) throw new UploadCancelledError();
-            uploadCancelBtn.disabled = true;
-            uploadProgressText.textContent = 'Файл загружен. Сервер ставит видео в очередь обработки…';
+            ui.cancelBtn.disabled = true;
+            ui.setText('Файл загружен. Сервер ставит видео в очередь обработки…');
             await api(`/api/admin/media/upload/${uploadId}/complete`, { method: 'POST' });
             activeUploadId = null;
-            uploadForm.reset();
-            uploadProgress.classList.add('hidden');
-            uploadBtn.disabled = false;
-            uploadCancelBtn.disabled = false;
-            uploadCancelled = false;
-            showToast('Видео загружено и добавлено в очередь обработки', 'success');
-            refreshState();
+            return true;
         } catch (err) {
             if (uploadId) {
                 try {
@@ -1264,12 +1500,72 @@
                     // ignore cleanup errors
                 }
             }
+            throw err;
+        } finally {
             activeUploadId = null;
-            uploadBtn.disabled = false;
+            activeUploadXhr = null;
+            uploadCancelled = false;
+        }
+    }
+
+    uploadCancelBtn.addEventListener('click', () => {
+        if (!cancelActiveUpload()) return;
+        uploadCancelBtn.disabled = true;
+        uploadProgressText.textContent = 'Отмена загрузки…';
+    });
+
+    introCancelBtn.addEventListener('click', () => {
+        if (!cancelActiveUpload()) return;
+        introCancelBtn.disabled = true;
+        introProgressText.textContent = 'Отмена загрузки…';
+    });
+
+    uploadForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (uploadBtn.disabled) return;
+        if (activeUploadXhr || activeUploadId) {
+            showToast('Дождитесь окончания текущей загрузки', 'error');
+            return;
+        }
+        const file = uploadFile.files && uploadFile.files[0];
+        if (!file) {
+            showToast('Выберите видеофайл', 'error');
+            return;
+        }
+        const fields = {
+            kind: 'movie',
+            title: uploadTitle.value.trim(),
+            genre: uploadGenre.value.trim(),
+            description: uploadDescription.value.trim()
+        };
+
+        uploadBtn.disabled = true;
+        uploadCancelBtn.disabled = false;
+        uploadProgress.classList.remove('hidden');
+        uploadBar.style.width = '0%';
+        uploadProgressText.textContent = 'Загрузка файла: 0%';
+
+        const ui = {
+            cancelBtn: uploadCancelBtn,
+            setText(text) {
+                uploadProgressText.textContent = text;
+            },
+            setProgress(percent, text) {
+                uploadBar.style.width = `${percent}%`;
+                uploadProgressText.textContent = text;
+            }
+        };
+        try {
+            await uploadFileChunked(file, fields, ui);
+            uploadForm.reset();
+            uploadProgress.classList.add('hidden');
+            uploadCancelBtn.disabled = false;
+            showToast('Видео загружено и добавлено в очередь обработки', 'success');
+            refreshState();
+        } catch (err) {
             uploadCancelBtn.disabled = false;
             uploadProgress.classList.add('hidden');
             uploadBar.style.width = '0%';
-            uploadCancelled = false;
             if (err && err.cancelled) {
                 uploadProgressText.textContent = 'Загрузка файла отменена';
                 showToast('Загрузка файла отменена', 'info');
@@ -1278,6 +1574,65 @@
                 uploadProgressText.textContent = message;
                 await handleError(err, 'Не удалось загрузить файл');
             }
+        } finally {
+            uploadBtn.disabled = false;
+        }
+    });
+
+    introForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (introBtn.disabled) return;
+        if (activeUploadXhr || activeUploadId) {
+            showToast('Дождитесь окончания текущей загрузки', 'error');
+            return;
+        }
+        const file = introFile.files && introFile.files[0];
+        if (!file) {
+            showToast('Выберите видеофайл для показа перед фильмом', 'error');
+            return;
+        }
+        const fields = {
+            kind: 'intro',
+            title: introTitle.value.trim()
+        };
+
+        introBtn.disabled = true;
+        introCancelBtn.disabled = false;
+        introProgress.classList.remove('hidden');
+        introBar.style.width = '0%';
+        introProgressText.textContent = 'Загрузка файла: 0%';
+
+        const ui = {
+            cancelBtn: introCancelBtn,
+            setText(text) {
+                introProgressText.textContent = text;
+            },
+            setProgress(percent, text) {
+                introBar.style.width = `${percent}%`;
+                introProgressText.textContent = text;
+            }
+        };
+        try {
+            await uploadFileChunked(file, fields, ui);
+            introForm.reset();
+            introProgress.classList.add('hidden');
+            introCancelBtn.disabled = false;
+            showToast('Видео перед показом загружено и добавлено в очередь обработки', 'success');
+            refreshState();
+        } catch (err) {
+            introCancelBtn.disabled = false;
+            introProgress.classList.add('hidden');
+            introBar.style.width = '0%';
+            if (err && err.cancelled) {
+                introProgressText.textContent = 'Загрузка видео отменена';
+                showToast('Загрузка видео отменена', 'info');
+            } else {
+                const message = (err && err.message) || 'Не удалось загрузить видео';
+                introProgressText.textContent = message;
+                await handleError(err, 'Не удалось загрузить видео');
+            }
+        } finally {
+            introBtn.disabled = false;
         }
     });
 
@@ -2329,8 +2684,10 @@
     // --- Резервное обновление статусов обработки ---
     setInterval(() => {
         if (!authenticated || !state) return;
-        const busy = (state.media || []).some((m) => m.status === 'queued' || m.status === 'processing');
-        if (busy || currentTab === 'settings') scheduleRefresh(0);
+        const busy = [...(state.media || []), ...(state.intros || [])].some(
+            (m) => m.status === 'queued' || m.status === 'processing'
+        );
+        if (busy || currentTab === 'settings' || currentTab === 'library') scheduleRefresh(0);
     }, 5000);
 
     // --- Старт ---

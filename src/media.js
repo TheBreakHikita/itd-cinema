@@ -43,6 +43,20 @@ function freeDiskBytes(dir) {
     }
 }
 
+function diskUsage(dir) {
+    try {
+        const stat = fs.statfsSync(dir);
+        const bsize = Number(stat.bsize);
+        const totalBytes = Number(stat.blocks) * bsize;
+        const freeBytes = Number(stat.bavail) * bsize;
+        const usedBytes = Math.max(0, Number(stat.blocks - stat.bfree) * bsize);
+        if (![totalBytes, freeBytes, usedBytes].every(Number.isFinite)) return null;
+        return { totalBytes, freeBytes, usedBytes };
+    } catch {
+        return null;
+    }
+}
+
 function relToData(config, absolutePath) {
     return path.relative(config.dataDir, absolutePath).split(path.sep).join('/');
 }
@@ -92,6 +106,7 @@ function createMediaService({ db, config, HttpError, removePosterFile = null }) 
             title: row.title,
             description: row.description,
             genre: row.genre,
+            kind: row.kind || 'movie',
             sourceType: row.source_type,
             sourceUrl: row.source_url || null,
             originalName: row.original_name || null,
@@ -112,17 +127,26 @@ function createMediaService({ db, config, HttpError, removePosterFile = null }) 
         };
     }
 
-    function listMedia() {
+    function listByKind(kind) {
         return db
             .prepare(
                 `SELECT m.*, j.state AS encode_state, e.name AS encoder_name
                  FROM media m
                  LEFT JOIN encode_jobs j ON j.media_id = m.id
                  LEFT JOIN encoders e ON e.id = j.owner_encoder_id
+                 WHERE m.kind = ?
                  ORDER BY m.id DESC`
             )
-            .all()
+            .all(kind)
             .map(serialize);
+    }
+
+    function listMedia() {
+        return listByKind('movie');
+    }
+
+    function listIntros() {
+        return listByKind('intro');
     }
 
     function getMediaRow(id) {
@@ -133,26 +157,30 @@ function createMediaService({ db, config, HttpError, removePosterFile = null }) 
         return serialize(getMediaRow(id));
     }
 
-    function createUploaded({ filePath, originalName, extension, fields, sizeBytes }) {
+    function createUploaded({ filePath, originalName, extension, fields, sizeBytes, kind = 'movie' }) {
         const ext = extractExtension(`x${extension || path.extname(originalName || '')}`);
         if (!ext) {
             throw new HttpError(400, 'BAD_FILE_TYPE', 'Недопустимый формат видеофайла');
         }
+        const mediaKind = kind === 'intro' ? 'intro' : 'movie';
         assertDiskSpace(sizeBytes);
         const safeName = safeOriginalName(originalName);
-        const title = (fields.title && fields.title.trim()) || titleFromFilename(safeName);
+        const title =
+            (fields.title && fields.title.trim()) ||
+            (mediaKind === 'intro' ? 'Видео перед показом' : titleFromFilename(safeName));
         const now = Date.now();
         const info = db
             .prepare(
                 `INSERT INTO media
-                    (title, title_auto, description, genre, source_type, source_url, original_name,
+                    (title, title_auto, description, genre, kind, source_type, source_url, original_name,
                      status, progress, size_bytes, created_at, updated_at)
-                 VALUES (?, 0, ?, ?, 'upload', NULL, ?, 'queued', 0, ?, ?, ?)`
+                 VALUES (?, 0, ?, ?, ?, 'upload', NULL, ?, 'queued', 0, ?, ?, ?)`
             )
             .run(
                 title.slice(0, 120),
                 (fields.description || '').trim(),
-                (fields.genre || '').trim(),
+                mediaKind === 'intro' ? '' : (fields.genre || '').trim(),
+                mediaKind,
                 safeName,
                 sizeBytes,
                 now,
@@ -294,7 +322,9 @@ function createMediaService({ db, config, HttpError, removePosterFile = null }) 
     function deleteMedia(id) {
         const row = getMediaRow(id);
         if (!row) throw new HttpError(404, 'MEDIA_NOT_FOUND', 'Фильм не найден');
-        const active = db.prepare('SELECT 1 AS x FROM playback WHERE media_id = ?').get(row.id);
+        const active = db
+            .prepare("SELECT 1 AS x FROM playback WHERE media_id = ? OR (phase = 'intro' AND intro_media_id = ?)")
+            .get(row.id, row.id);
         if (active) throw new HttpError(409, 'MEDIA_ACTIVE', 'Нельзя удалить фильм, который сейчас в показе');
         if (row.status === 'processing' || row.status === 'queued') {
             throw new HttpError(409, 'MEDIA_BUSY', 'Дождитесь завершения обработки фильма перед удалением');
@@ -328,6 +358,7 @@ function createMediaService({ db, config, HttpError, removePosterFile = null }) 
     return {
         serialize,
         listMedia,
+        listIntros,
         getMediaRow,
         getMedia,
         createUploaded,
@@ -339,7 +370,8 @@ function createMediaService({ db, config, HttpError, removePosterFile = null }) 
         deleteMedia,
         getPlaybackMedia,
         assertDiskSpace,
-        freeDiskBytes
+        freeDiskBytes,
+        diskUsage
     };
 }
 
@@ -350,6 +382,7 @@ module.exports = {
     titleFromFilename,
     moveFile,
     freeDiskBytes,
+    diskUsage,
     relToData,
     absFromData,
     createMediaService

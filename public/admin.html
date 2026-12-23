@@ -143,6 +143,16 @@
 
             <!-- БИБЛИОТЕКА -->
             <section class="tab-panel" data-tab-panel="library">
+                <div class="panel storage-panel">
+                    <div class="panel-head">
+                        <h2>Место на сервере VPS</h2>
+                        <span id="storage-status" class="badge badge-idle">Загрузка…</span>
+                    </div>
+                    <div id="storage-info" class="storage-info">Получаем данные о диске…</div>
+                    <div class="progress-bar storage-bar"><div id="storage-bar-fill" class="progress-fill"></div></div>
+                    <p id="storage-hint" class="muted small"></p>
+                </div>
+
                 <div class="panel-grid">
                     <div class="panel">
                         <div class="panel-head"><h2>Загрузить видео на сервер</h2></div>
@@ -151,7 +161,7 @@
                                 <span>Видеофайл</span>
                                 <input type="file" id="upload-file" accept="video/*,.mkv,.avi,.mov,.webm,.ts,.mpg,.mpeg,.wmv,.flv" required>
                             </label>
-                            <p class="muted">Файл загружается частями и докачивается при сбое. Сервер всё равно приводит видео к 720p — файлы больше 100 МБ лучше заранее сжать до 720p, это ускорит загрузку.</p>
+                            <p class="muted">Файл загружается частями и докачивается при сбое. Размер ограничен только реальным свободным местом на диске VPS (см. выше). Сервер приводит видео к 720p.</p>
                             <div class="form-row">
                                 <label class="field">
                                     <span>Название</span>
@@ -201,6 +211,45 @@
                             <button id="youtube-btn" class="btn btn-primary" type="submit">Добавить и скачать на сервер</button>
                             <p class="muted small">Сервер сам получит ролик и сохранит его локально. Зрители не обращаются к YouTube. Прямые эфиры и DRM-видео не поддерживаются.</p>
                         </form>
+                    </div>
+                </div>
+
+                <div class="panel" id="intro-panel">
+                    <div class="panel-head">
+                        <h2>Видео перед показом</h2>
+                        <span id="intro-selected-label" class="muted small"></span>
+                    </div>
+                    <form id="intro-upload-form" class="form-stack" novalidate>
+                        <div class="form-row">
+                            <label class="field">
+                                <span>Короткое видео (файл)</span>
+                                <input type="file" id="intro-file" accept="video/*,.mkv,.avi,.mov,.webm,.ts,.mpg,.mpeg,.wmv,.flv" required>
+                            </label>
+                            <label class="field">
+                                <span>Название (необязательно)</span>
+                                <input type="text" id="intro-title" maxlength="120" placeholder="Например: Заставка ИТД">
+                            </label>
+                        </div>
+                        <div class="button-row">
+                            <button id="intro-upload-btn" class="btn btn-primary" type="submit">Загрузить видео</button>
+                            <button id="intro-clear-btn" class="btn btn-ghost" type="button">Без вступления</button>
+                        </div>
+                        <div id="intro-progress" class="upload-progress hidden">
+                            <div class="upload-progress-info">
+                                <div class="progress-bar"><div id="intro-bar" class="progress-fill"></div></div>
+                                <span id="intro-progress-text" class="muted small">0%</span>
+                            </div>
+                            <button id="intro-cancel-btn" class="btn btn-danger btn-small" type="button">Отменить загрузку</button>
+                        </div>
+                    </form>
+                    <p class="muted small">Одно общее видео для всех фильмов. Играет один раз за непрерывный показ: перед первым фильмом, когда зал свободен. Следующие фильмы подряд идут без него.</p>
+                    <div class="table-wrap">
+                        <table class="data-table media-table">
+                            <thead>
+                                <tr><th>Видео</th><th>Параметры</th><th>Статус</th><th>Действия</th></tr>
+                            </thead>
+                            <tbody id="intro-list"></tbody>
+                        </table>
                     </div>
                 </div>
 
