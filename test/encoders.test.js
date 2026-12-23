@@ -58,7 +58,10 @@ test('Кодировщики: привязка, переключатели, ар
         const auth = (req) => req.set('Authorization', `Bearer ${token}`);
         const heartbeat = await auth(request(runtime.app).post('/api/encoder/heartbeat')).send({
             status: 'idle',
-            version: 'test'
+            version: 'test',
+            jobId: null,
+            leaseToken: null,
+            progress: 0
         });
         assert.equal(heartbeat.status, 200);
         assert.equal(heartbeat.body.allowed, false);

@@ -17,7 +17,7 @@ const heartbeatSchema = z.object({
     status: z.enum(['idle', 'encoding', 'paused', 'error']).optional(),
     capabilities: z.record(z.any()).optional(),
     jobId: z.coerce.number().int().positive().nullable().optional(),
-    leaseToken: z.string().max(200).optional(),
+    leaseToken: z.string().max(200).nullable().optional(),
     progress: z.coerce.number().finite().min(0).max(100).optional()
 });
 
