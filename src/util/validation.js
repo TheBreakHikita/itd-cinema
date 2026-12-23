@@ -2,6 +2,7 @@
 const net = require('net');
 const { isValidTimezone, LOCAL_DATETIME_RE } = require('./time');
 const { normalizeIp } = require('../ip');
+const { isKnownEmoji } = require('../emojis');
 
 const emptyToNull = (value) => {
     if (typeof value === 'string') {
@@ -63,6 +64,16 @@ const screeningBase = {
     genreOverride: optionalText(60)
 };
 
+const afishaPosterCreateSchema = z.object({
+    title: z.string().trim().min(1, 'Укажите название для афиши').max(120, 'Название слишком длинное'),
+    description: optionalText(2000)
+});
+
+const afishaPosterPatchSchema = z.object({
+    title: z.string().trim().min(1, 'Укажите название для афиши').max(120, 'Название слишком длинное').optional(),
+    description: optionalText(2000)
+});
+
 const screeningCreateSchema = z.object({
     ...screeningBase,
     autoStart: booleanField.optional().default(true)
@@ -122,7 +133,14 @@ const seekSchema = z.object({
 });
 
 const registerSchema = z.object({
-    nickname: z.string().trim().min(1).max(32)
+    nickname: z.string().trim().min(1).max(32),
+    emoji: z
+        .preprocess((value) => {
+            if (value === undefined || value === null) return null;
+            const emoji = String(value).trim();
+            return emoji === '' ? null : emoji;
+        }, z.string().max(32).refine(isKnownEmoji, 'Неизвестный смайлик').nullable())
+        .optional()
 });
 
 const chatMessageSchema = z.object({
@@ -172,6 +190,8 @@ module.exports = {
     uploadInitSchema,
     mediaPatchSchema,
     youtubeSchema,
+    afishaPosterCreateSchema,
+    afishaPosterPatchSchema,
     screeningCreateSchema,
     screeningPatchSchema,
     settingsPatchSchema,

@@ -5,6 +5,7 @@ const { openDb } = require('./db');
 const { createAuth } = require('./auth');
 const { HttpError } = require('./errors');
 const { createMediaService } = require('./media');
+const { createAfishaService } = require('./afisha');
 const { createScreeningsService } = require('./screenings');
 const { createPlayback } = require('./playback');
 const { createScheduler } = require('./scheduler');
@@ -50,8 +51,10 @@ async function buildRuntime(config, { logger = console } = {}) {
 
     const bus = new EventEmitter();
     const mediaBase = config.selfOrigin || '';
-    const media = createMediaService({ db, config, HttpError });
-    const screenings = createScreeningsService(db, { mediaBase });
+    const afisha = createAfishaService({ db, config, HttpError, mediaBase });
+    const removePosterFile = (file) => afisha.removeImage(file);
+    const media = createMediaService({ db, config, HttpError, removePosterFile });
+    const screenings = createScreeningsService(db, { mediaBase, removePosterFile });
     const playback = createPlayback(db, { mediaBase });
     const presence = createPresence();
     const restrictions = createRestrictions({ db });
@@ -66,7 +69,7 @@ async function buildRuntime(config, { logger = console } = {}) {
     playback.on('scheduleChanged', () => bus.emit('schedule:changed'));
     scheduler.on('changed', () => bus.emit('schedule:changed'));
 
-    const app = createApp({ config, db, auth, media, screenings, playback, presence, restrictions, bus });
+    const app = createApp({ config, db, auth, media, screenings, playback, presence, restrictions, bus, afisha });
     const server = http.createServer(app);
     server.requestTimeout = 6 * 60 * 60 * 1000;
     server.headersTimeout = 65 * 1000;
@@ -158,6 +161,7 @@ async function buildRuntime(config, { logger = console } = {}) {
         auth,
         bus,
         media,
+        afisha,
         screenings,
         playback,
         scheduler,

@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "itd-cinema",
   "version": "2.0.0",
   "description": "ИТД Cinema — совместный просмотр фильмов с админкой и медиатекой",
@@ -9,7 +9,8 @@
     "start:server": "node server.js",
     "worker": "node src/worker.js",
     "test": "node --test \"test/*.test.js\"",
-    "check": "node scripts/check.js"
+    "check": "node scripts/check.js",
+    "build:emoji": "node scripts/build-emoji-data.js"
   },
   "engines": {
     "node": ">=20"
@@ -26,6 +27,7 @@
     "zod": "^3.25.32"
   },
   "devDependencies": {
+    "emojibase-data": "^18.0.0",
     "socket.io-client": "^4.8.1",
     "supertest": "^7.1.1"
   }

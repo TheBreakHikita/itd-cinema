@@ -9,8 +9,10 @@ const { createPublicRouter } = require('./routes/public');
 const { createAdminRouter } = require('./routes/admin');
 const { getRequestIp } = require('./ip');
 
-function createApp({ config, db, auth, media, screenings, playback, presence, restrictions, bus }) {
+function createApp({ config, db, auth, media, screenings, playback, presence, restrictions, bus, afisha }) {
     fs.mkdirSync(config.mediaDir, { recursive: true });
+    fs.mkdirSync(path.join(config.mediaDir, 'afisha', 'posters'), { recursive: true });
+    fs.mkdirSync(path.join(config.mediaDir, 'afisha', 'screenings'), { recursive: true });
     fs.mkdirSync(config.incomingDir, { recursive: true });
 
     const app = express();
@@ -77,10 +79,10 @@ function createApp({ config, db, auth, media, screenings, playback, presence, re
         res.send(`window.ITD_CONFIG = ${JSON.stringify({ apiBase: config.selfOrigin || '' })};\n`);
     });
 
-    app.use('/api', createPublicRouter({ db, playback, screenings, auth, restrictions }));
+    app.use('/api', createPublicRouter({ db, playback, screenings, auth, restrictions, afisha }));
     app.use(
         '/api/admin',
-        createAdminRouter({ db, config, auth, media, screenings, playback, presence, restrictions, bus })
+        createAdminRouter({ db, config, auth, media, screenings, playback, presence, restrictions, bus, afisha })
     );
 
     app.use(

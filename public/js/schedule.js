@@ -24,6 +24,7 @@
     const banRefreshBtn = $('#ban-refresh-btn');
     let settings = { siteTitle: 'ИТД Cinema', hallName: 'Большой зал', timezone: 'Europe/Moscow' };
     let scheduleItems = [];
+    let afishaPosters = [];
     let loading = false;
 
     function showBan(details) {
@@ -107,6 +108,41 @@
         return card;
     }
 
+    function makeAfishaCard(item) {
+        const card = document.createElement('article');
+        card.className = 'afisha-card';
+
+        const posterWrap = document.createElement('div');
+        posterWrap.className = 'afisha-card-poster';
+        if (item.imageUrl) {
+            const img = document.createElement('img');
+            img.src = assetUrl(item.imageUrl);
+            img.alt = `Афиша: ${item.title}`;
+            img.loading = 'lazy';
+            posterWrap.appendChild(img);
+        } else {
+            const placeholder = document.createElement('div');
+            placeholder.className = 'poster-placeholder';
+            placeholder.textContent = 'ИТД';
+            posterWrap.appendChild(placeholder);
+        }
+        card.appendChild(posterWrap);
+
+        const body = document.createElement('div');
+        body.className = 'afisha-card-body';
+        const title = document.createElement('h3');
+        title.textContent = item.title;
+        body.appendChild(title);
+        if (item.description) {
+            const description = document.createElement('p');
+            description.className = 'muted';
+            description.textContent = item.description;
+            body.appendChild(description);
+        }
+        card.appendChild(body);
+        return card;
+    }
+
     function render() {
         list.textContent = '';
         const timezone = settings.timezone;
@@ -117,12 +153,26 @@
             .filter((i) => i.status === 'completed' && !i.hiddenFromPublic && now - i.startsAt < 24 * 60 * 60 * 1000)
             .sort((a, b) => b.startsAt - a.startsAt);
 
-        if (!live.length && !upcoming.length && !past.length) {
+        if (!live.length && !upcoming.length && !past.length && !afishaPosters.length) {
             const empty = document.createElement('div');
             empty.className = 'empty-state';
             empty.textContent = 'Сеансов пока нет. Администратор скоро добавит расписание.';
             list.appendChild(empty);
             return;
+        }
+
+        if (afishaPosters.length) {
+            const section = document.createElement('section');
+            section.className = 'schedule-section schedule-section-afisha';
+            const heading = document.createElement('h3');
+            heading.className = 'schedule-section-title';
+            heading.textContent = 'Афиша';
+            section.appendChild(heading);
+            const grid = document.createElement('div');
+            grid.className = 'afisha-grid';
+            afishaPosters.forEach((item) => grid.appendChild(makeAfishaCard(item)));
+            section.appendChild(grid);
+            list.appendChild(section);
         }
 
         if (live.length) {
@@ -191,6 +241,7 @@
         try {
             const data = await api('/api/public/schedule');
             scheduleItems = data.items || [];
+            afishaPosters = data.posters || [];
             if (data.timezone) settings.timezone = data.timezone;
             hideBan();
             render();

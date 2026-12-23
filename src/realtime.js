@@ -79,6 +79,7 @@ function attachRealtime({ server, db, config, auth, presence, restrictions, bus 
     io.on('connection', (socket) => {
         if (socket.data.admin) socket.join('admins');
         socket.data.nickname = null;
+        socket.data.emoji = null;
         socket.data.lastChatAt = 0;
 
         socket.on('clock:sync', (arg, maybeCb) => {
@@ -98,18 +99,26 @@ function attachRealtime({ server, db, config, auth, presence, restrictions, bus 
             }
             const parsed = registerSchema.safeParse(typeof payload === 'string' ? { nickname: payload } : payload);
             if (!parsed.success) {
-                respond({ ok: false, error: 'Ник должен быть от 1 до 32 символов' });
+                const firstIssue = parsed.error.issues && parsed.error.issues[0];
+                respond({
+                    ok: false,
+                    error: (firstIssue && firstIssue.message) || 'Ник должен быть от 1 до 32 символов'
+                });
                 return;
             }
             socket.data.nickname = parsed.data.nickname;
+            socket.data.emoji = parsed.data.emoji || null;
             presence.add(socket.id, {
                 nickname: socket.data.nickname,
+                emoji: socket.data.emoji,
                 ip: socket.data.ip || getSocketIp(socket),
                 browser: String(socket.handshake.headers['user-agent'] || '').slice(0, 500),
                 connectedAt: Date.now()
             });
             emitUsers();
-            respond({ ok: true, nickname: socket.data.nickname });
+            const response = { ok: true, nickname: socket.data.nickname };
+            if (socket.data.emoji) response.emoji = socket.data.emoji;
+            respond(response);
         });
 
         socket.on('chat:send', (payload, ack) => {
@@ -149,7 +158,12 @@ function attachRealtime({ server, db, config, auth, presence, restrictions, bus 
             }
             const text = maskBannedWords(parsed.data.text, settings.bannedWords);
             socket.data.lastChatAt = now;
-            const message = addChatMessage(db, { nickname: socket.data.nickname, text, createdAt: now });
+            const message = addChatMessage(db, {
+                nickname: socket.data.nickname,
+                emoji: socket.data.emoji,
+                text,
+                createdAt: now
+            });
             if (message.id % 200 === 0) trimChatHistory(db, 1000);
             bus.emit('chat:message', message);
             respond({ ok: true, message });

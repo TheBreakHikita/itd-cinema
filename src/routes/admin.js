@@ -13,6 +13,8 @@ const {
     uploadInitSchema,
     mediaPatchSchema,
     youtubeSchema,
+    afishaPosterCreateSchema,
+    afishaPosterPatchSchema,
     screeningCreateSchema,
     screeningPatchSchema,
     settingsPatchSchema,
@@ -25,6 +27,7 @@ const {
     formatZodError
 } = require('../util/validation');
 const { extractExtension } = require('../media');
+const { MAX_POSTER_IMAGE_BYTES } = require('../afisha');
 const { getRequestIp } = require('../ip');
 const { listChatMessages, deleteChatMessage, clearChatMessages } = require('../chat');
 
@@ -63,7 +66,7 @@ function parseId(value, label = 'Идентификатор') {
     return id;
 }
 
-function createAdminRouter({ db, config, auth, media, screenings, playback, presence, restrictions, bus }) {
+function createAdminRouter({ db, config, auth, media, screenings, playback, presence, restrictions, bus, afisha }) {
     const router = express.Router();
     const dummyHashPromise = hashPassword('dummy-password-that-is-never-used');
 
@@ -136,6 +139,16 @@ function createAdminRouter({ db, config, auth, media, screenings, playback, pres
                 return;
             }
             cb(null, true);
+        }
+    });
+
+    const posterUpload = multer({
+        storage: multer.memoryStorage(),
+        limits: {
+            fileSize: MAX_POSTER_IMAGE_BYTES,
+            files: 1,
+            fields: 10,
+            fieldSize: 16 * 1024
         }
     });
 
@@ -349,6 +362,7 @@ function createAdminRouter({ db, config, auth, media, screenings, playback, pres
             restrictions: restrictions.listActive(now),
             media: media.listMedia(),
             screenings: screenings.listAll(),
+            afishaPosters: afisha ? afisha.listPosters() : [],
             chatMessages: listChatMessages(db, 200)
         });
     });
@@ -667,6 +681,61 @@ function createAdminRouter({ db, config, auth, media, screenings, playback, pres
         })
     );
 
+    // --- Афиша без фильма ---
+    router.get('/afisha-posters', (req, res) => {
+        res.json({ posters: afisha.listPosters() });
+    });
+
+    router.post(
+        '/afisha-posters',
+        posterUpload.single('image'),
+        asyncHandler(async (req, res) => {
+            const parsed = afishaPosterCreateSchema.safeParse(req.body || {});
+            if (!parsed.success) {
+                throw new HttpError(400, 'VALIDATION_ERROR', formatZodError(parsed.error));
+            }
+            const item = afisha.createPoster({
+                title: parsed.data.title,
+                description: parsed.data.description || '',
+                image: req.file
+            });
+            bus.emit('schedule:changed');
+            bus.emit('admin:refresh');
+            res.status(201).json({ item });
+        })
+    );
+
+    router.patch(
+        '/afisha-posters/:id',
+        posterUpload.single('image'),
+        asyncHandler(async (req, res) => {
+            const id = parseId(req.params.id);
+            const parsed = afishaPosterPatchSchema.safeParse(req.body || {});
+            if (!parsed.success) {
+                throw new HttpError(400, 'VALIDATION_ERROR', formatZodError(parsed.error));
+            }
+            const item = afisha.updatePoster(id, {
+                title: parsed.data.title,
+                description: parsed.data.description,
+                image: req.file
+            });
+            bus.emit('schedule:changed');
+            bus.emit('admin:refresh');
+            res.json({ item });
+        })
+    );
+
+    router.delete(
+        '/afisha-posters/:id',
+        asyncHandler(async (req, res) => {
+            const id = parseId(req.params.id);
+            afisha.deletePoster(id);
+            bus.emit('schedule:changed');
+            bus.emit('admin:refresh');
+            res.json({ ok: true });
+        })
+    );
+
     // --- Расписание ---
     router.get('/screenings', (req, res) => {
         res.json({ screenings: screenings.listAll() });
@@ -724,6 +793,29 @@ function createAdminRouter({ db, config, auth, media, screenings, playback, pres
             bus.emit('schedule:changed');
             bus.emit('admin:refresh');
             res.json({ item });
+        })
+    );
+
+    router.post(
+        '/screenings/:id/poster',
+        posterUpload.single('image'),
+        asyncHandler(async (req, res) => {
+            const id = parseId(req.params.id);
+            afisha.setScreeningPoster(id, req.file);
+            bus.emit('schedule:changed');
+            bus.emit('admin:refresh');
+            res.json({ item: screenings.getScreening(id) });
+        })
+    );
+
+    router.delete(
+        '/screenings/:id/poster',
+        asyncHandler(async (req, res) => {
+            const id = parseId(req.params.id);
+            afisha.removeScreeningPoster(id);
+            bus.emit('schedule:changed');
+            bus.emit('admin:refresh');
+            res.json({ item: screenings.getScreening(id) });
         })
     );
 

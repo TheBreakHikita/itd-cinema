@@ -106,9 +106,28 @@
     const screeningTitleOverride = $('#screening-title-override');
     const screeningGenreOverride = $('#screening-genre-override');
     const screeningAuto = $('#screening-auto');
+    const screeningPosterFile = $('#screening-poster-file');
+    const screeningPosterPreview = $('#screening-poster-preview');
+    const screeningPosterImage = $('#screening-poster-image');
+    const screeningPosterEmpty = $('#screening-poster-empty');
+    const screeningPosterRemove = $('#screening-poster-remove');
     const screeningSubmit = $('#screening-submit');
     const screeningCancelEdit = $('#screening-cancel-edit');
     const screeningsList = $('#screenings-list');
+
+    const afishaForm = $('#afisha-form');
+    const afishaFormTitle = $('#afisha-form-title');
+    const afishaId = $('#afisha-id');
+    const afishaTitle = $('#afisha-title');
+    const afishaDescription = $('#afisha-description');
+    const afishaImage = $('#afisha-image');
+    const afishaImagePreview = $('#afisha-image-preview');
+    const afishaImagePreviewImg = $('#afisha-image-preview-img');
+    const afishaImageEmpty = $('#afisha-image-empty');
+    const afishaSubmit = $('#afisha-submit');
+    const afishaCancelEdit = $('#afisha-cancel-edit');
+    const afishaList = $('#afisha-list');
+    const afishaCount = $('#afisha-count');
 
     const chatSettingsForm = $('#chat-settings-form');
     const chatEnabled = $('#chat-enabled');
@@ -144,6 +163,11 @@
     let uploadCancelled = false;
     let restrictionsRefreshTimer = null;
     let restrictionSubmitting = false;
+    let afishaSubmitting = false;
+    let screeningSubmitting = false;
+    let afishaObjectUrl = '';
+    let screeningPosterObjectUrl = '';
+    let screeningRemovePoster = false;
 
     function initSocket() {
         if (socket) return;
@@ -288,6 +312,7 @@
         renderRestrictions();
         renderMedia();
         renderScreenings();
+        renderAfishaPosters();
         renderChatModeration();
         if (!formsInitialized) {
             fillSettingsForms();
@@ -418,6 +443,15 @@
         return badge;
     }
 
+    function appendNickname(parent, nickname, emoji) {
+        if (emoji) {
+            const badge = makeEl('span', 'message-author-emoji', emoji);
+            badge.setAttribute('aria-hidden', 'true');
+            parent.appendChild(badge);
+        }
+        parent.appendChild(makeEl('strong', '', nickname));
+    }
+
     function makeIpButton(label, action, ip, className = 'btn btn-secondary btn-small') {
         const btn = makeButton(label, { action, className });
         btn.dataset.ip = ip;
@@ -440,6 +474,30 @@
         td.textContent = text;
         tr.appendChild(td);
         return tr;
+    }
+
+    function setImagePreview({ img, wrap, empty, url, emptyText }) {
+        if (url) {
+            img.src = url;
+            wrap.classList.remove('hidden');
+            empty.classList.add('hidden');
+        } else {
+            img.removeAttribute('src');
+            wrap.classList.add('hidden');
+            empty.textContent = emptyText || '';
+            empty.classList.remove('hidden');
+        }
+    }
+
+    function releaseObjectUrl(stateKey) {
+        if (stateKey === 'afisha' && afishaObjectUrl) {
+            URL.revokeObjectURL(afishaObjectUrl);
+            afishaObjectUrl = '';
+        }
+        if (stateKey === 'screening' && screeningPosterObjectUrl) {
+            URL.revokeObjectURL(screeningPosterObjectUrl);
+            screeningPosterObjectUrl = '';
+        }
     }
 
     // --- Селекты медиа ---
@@ -630,7 +688,7 @@
             const tr = document.createElement('tr');
             const tdNick = document.createElement('td');
             tdNick.dataset.label = 'Никнейм';
-            tdNick.appendChild(makeEl('strong', '', user.nickname));
+            appendNickname(tdNick, user.nickname, user.emoji);
             const tdIp = document.createElement('td');
             tdIp.dataset.label = 'IP-адрес';
             tdIp.appendChild(makeEl('code', '', user.ip || '—'));
@@ -1216,7 +1274,222 @@
         }
     });
 
+    // --- Афиша без фильма ---
+    function currentAfishaItem() {
+        const id = afishaId.value ? Number(afishaId.value) : null;
+        if (!id || !state) return null;
+        return (state.afishaPosters || []).find((item) => item.id === id) || null;
+    }
+
+    function showAfishaPreview(url, emptyText = 'Картинка не выбрана.') {
+        setImagePreview({
+            img: afishaImagePreviewImg,
+            wrap: afishaImagePreview,
+            empty: afishaImageEmpty,
+            url,
+            emptyText
+        });
+    }
+
+    function resetAfishaForm() {
+        afishaId.value = '';
+        afishaFormTitle.textContent = 'Новая запись в афише';
+        afishaSubmit.textContent = 'Добавить в афишу';
+        afishaCancelEdit.classList.add('hidden');
+        afishaForm.reset();
+        releaseObjectUrl('afisha');
+        showAfishaPreview('');
+    }
+
+    function startAfishaEdit(item) {
+        afishaId.value = String(item.id);
+        afishaFormTitle.textContent = 'Редактировать запись афиши';
+        afishaSubmit.textContent = 'Сохранить изменения';
+        afishaCancelEdit.classList.remove('hidden');
+        afishaTitle.value = item.title || '';
+        afishaDescription.value = item.description || '';
+        afishaImage.value = '';
+        releaseObjectUrl('afisha');
+        showAfishaPreview(item.imageUrl, 'Картинка не загружена.');
+        afishaForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        afishaTitle.focus();
+    }
+
+    function renderAfishaPosters() {
+        if (!afishaList) return;
+        const items = (state && state.afishaPosters) || [];
+        afishaCount.textContent = items.length ? `${items.length} шт.` : '';
+        afishaList.textContent = '';
+        if (afishaId.value && !items.some((item) => item.id === Number(afishaId.value))) {
+            resetAfishaForm();
+        }
+        if (!items.length) {
+            afishaList.appendChild(
+                makeEl('div', 'empty-state empty-state-small', 'Записей афиши пока нет. Добавьте первую запись с картинкой.')
+            );
+            return;
+        }
+        for (const item of items) {
+            const card = makeEl('article', 'afisha-admin-item');
+            const preview = makeEl('div', 'afisha-admin-preview');
+            if (item.imageUrl) {
+                const img = document.createElement('img');
+                img.src = assetUrl(item.imageUrl);
+                img.alt = `Афиша: ${item.title}`;
+                img.loading = 'lazy';
+                preview.appendChild(img);
+            } else {
+                preview.appendChild(makeEl('div', 'poster-placeholder', 'ИТД'));
+            }
+            const body = makeEl('div', 'afisha-admin-body');
+            body.appendChild(makeEl('h3', '', item.title));
+            if (item.description) body.appendChild(makeEl('p', 'muted', item.description));
+            const actions = makeEl('div', 'row-actions');
+            actions.appendChild(
+                makeButton('Редактировать', { action: 'edit', id: item.id, className: 'btn btn-secondary btn-small' })
+            );
+            actions.appendChild(
+                makeButton('Удалить', { action: 'delete', id: item.id, className: 'btn btn-danger btn-small' })
+            );
+            body.appendChild(actions);
+            card.append(preview, body);
+            afishaList.appendChild(card);
+        }
+    }
+
+    afishaImage.addEventListener('change', () => {
+        const file = afishaImage.files && afishaImage.files[0];
+        releaseObjectUrl('afisha');
+        if (file) {
+            afishaObjectUrl = URL.createObjectURL(file);
+            showAfishaPreview(afishaObjectUrl);
+            return;
+        }
+        const editing = currentAfishaItem();
+        showAfishaPreview(editing ? editing.imageUrl : '', editing ? 'Картинка не загружена.' : 'Картинка не выбрана.');
+    });
+
+    afishaCancelEdit.addEventListener('click', resetAfishaForm);
+
+    afishaList.addEventListener('click', async (e) => {
+        const btn = e.target.closest('button[data-action]');
+        if (!btn || !state) return;
+        const id = Number(btn.dataset.id);
+        const item = (state.afishaPosters || []).find((poster) => poster.id === id);
+        if (!item) return;
+        if (btn.dataset.action === 'edit') {
+            startAfishaEdit(item);
+            return;
+        }
+        if (btn.dataset.action === 'delete') {
+            if (!confirm(`Удалить «${item.title}» из афиши? Картинка тоже будет удалена.`)) return;
+            try {
+                await api(`/api/admin/afisha-posters/${id}`, { method: 'DELETE' });
+                if (Number(afishaId.value) === id) resetAfishaForm();
+                showToast('Запись удалена из афиши', 'success');
+                refreshState();
+            } catch (err) {
+                await handleError(err, 'Не удалось удалить запись афиши');
+            }
+        }
+    });
+
+    afishaForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (afishaSubmitting) return;
+        const title = afishaTitle.value.trim();
+        const description = afishaDescription.value.trim();
+        const file = afishaImage.files && afishaImage.files[0];
+        const editIdValue = afishaId.value ? Number(afishaId.value) : null;
+        if (!title) {
+            showToast('Укажите название для афиши', 'error');
+            return;
+        }
+        if (!editIdValue && !file) {
+            showToast('Выберите картинку для афиши', 'error');
+            return;
+        }
+        const body = new FormData();
+        body.append('title', title);
+        body.append('description', description);
+        if (file) body.append('image', file);
+        afishaSubmitting = true;
+        afishaSubmit.disabled = true;
+        try {
+            await api(editIdValue ? `/api/admin/afisha-posters/${editIdValue}` : '/api/admin/afisha-posters', {
+                method: editIdValue ? 'PATCH' : 'POST',
+                body
+            });
+            showToast(editIdValue ? 'Запись афиши обновлена' : 'Запись добавлена в афишу', 'success');
+            resetAfishaForm();
+            refreshState();
+        } catch (err) {
+            await handleError(err, 'Не удалось сохранить запись афиши');
+        } finally {
+            afishaSubmitting = false;
+            afishaSubmit.disabled = false;
+        }
+    });
+
     // --- Расписание ---
+    function editingScreeningItem() {
+        const id = screeningId.value ? Number(screeningId.value) : null;
+        if (!id || !state) return null;
+        return (state.screenings || []).find((item) => item.id === id) || null;
+    }
+
+    function showScreeningPosterPreview(url, emptyText) {
+        setImagePreview({
+            img: screeningPosterImage,
+            wrap: screeningPosterPreview,
+            empty: screeningPosterEmpty,
+            url,
+            emptyText
+        });
+    }
+
+    function resetScreeningPosterUi() {
+        screeningRemovePoster = false;
+        screeningPosterFile.value = '';
+        releaseObjectUrl('screening');
+        const item = editingScreeningItem();
+        if (item && item.customPosterUrl) {
+            showScreeningPosterPreview(item.customPosterUrl, '');
+            screeningPosterRemove.classList.remove('hidden');
+        } else {
+            showScreeningPosterPreview('', 'Своя картинка не загружена.');
+            screeningPosterRemove.classList.add('hidden');
+        }
+    }
+
+    screeningPosterFile.addEventListener('change', () => {
+        const file = screeningPosterFile.files && screeningPosterFile.files[0];
+        releaseObjectUrl('screening');
+        screeningRemovePoster = false;
+        if (file) {
+            screeningPosterObjectUrl = URL.createObjectURL(file);
+            showScreeningPosterPreview(screeningPosterObjectUrl, '');
+            screeningPosterRemove.classList.add('hidden');
+            return;
+        }
+        const item = editingScreeningItem();
+        if (item && item.customPosterUrl) {
+            showScreeningPosterPreview(item.customPosterUrl, '');
+            screeningPosterRemove.classList.remove('hidden');
+        } else {
+            showScreeningPosterPreview('', 'Своя картинка не загружена.');
+            screeningPosterRemove.classList.add('hidden');
+        }
+    });
+
+    screeningPosterRemove.addEventListener('click', () => {
+        screeningRemovePoster = true;
+        screeningPosterFile.value = '';
+        releaseObjectUrl('screening');
+        showScreeningPosterPreview('', 'Своя картинка будет удалена после сохранения.');
+        screeningPosterRemove.classList.add('hidden');
+    });
+
     function fillScreeningMediaOptions() {
         const ready = state.media.filter((m) => m.status === 'ready');
         const editIdValue = screeningId.value ? Number(screeningId.value) : null;
@@ -1251,6 +1524,7 @@
             tdTitle.appendChild(makeEl('div', '', item.title));
             if (item.title !== item.mediaTitle) tdTitle.appendChild(makeEl('div', 'muted small', item.mediaTitle));
             if (item.genre) tdTitle.appendChild(makeEl('div', 'muted small', item.genre));
+            if (item.hasCustomPoster) tdTitle.appendChild(makeEl('div', 'muted small', 'Своя картинка в афише'));
             const tdAuto = document.createElement('td');
             tdAuto.dataset.label = 'Автостарт';
             tdAuto.appendChild(makeEl('span', 'small', item.autoStart ? 'Да' : 'Нет'));
@@ -1356,6 +1630,7 @@
         screeningCancelEdit.classList.add('hidden');
         screeningForm.reset();
         screeningAuto.checked = true;
+        resetScreeningPosterUi();
         if (state) fillScreeningMediaOptions();
     }
 
@@ -1370,6 +1645,7 @@
         screeningTitleOverride.value = item.titleOverride || '';
         screeningGenreOverride.value = item.genreOverride || '';
         screeningAuto.checked = Boolean(item.autoStart);
+        resetScreeningPosterUi();
         screeningForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
         screeningStarts.focus();
     }
@@ -1378,6 +1654,7 @@
 
     screeningForm.addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (screeningSubmitting) return;
         const editIdValue = screeningId.value ? Number(screeningId.value) : null;
         const mediaId = Number(screeningMedia.value);
         const startsAtLocal = screeningStarts.value;
@@ -1396,18 +1673,60 @@
             titleOverride: screeningTitleOverride.value.trim(),
             genreOverride: screeningGenreOverride.value.trim()
         };
+        const posterFile = screeningPosterFile.files && screeningPosterFile.files[0];
+        screeningSubmitting = true;
+        screeningSubmit.disabled = true;
         try {
+            let savedItem = null;
             if (editIdValue) {
-                await api(`/api/admin/screenings/${editIdValue}`, { method: 'PATCH', body });
+                const data = await api(`/api/admin/screenings/${editIdValue}`, { method: 'PATCH', body });
+                savedItem = data && data.item;
                 showToast('Сеанс обновлён', 'success');
             } else {
-                await api('/api/admin/screenings', { method: 'POST', body });
+                const data = await api('/api/admin/screenings', { method: 'POST', body });
+                savedItem = data && data.item;
                 showToast('Сеанс добавлен в афишу', 'success');
             }
-            resetScreeningForm();
+            const targetId = editIdValue || (savedItem && savedItem.id);
+            let posterFailed = false;
+            if (targetId && posterFile) {
+                try {
+                    const form = new FormData();
+                    form.append('image', posterFile);
+                    await api(`/api/admin/screenings/${targetId}/poster`, { method: 'POST', body: form });
+                } catch (err) {
+                    posterFailed = true;
+                    showToast(
+                        `Сеанс сохранён, но картинку загрузить не удалось: ${err.message || 'ошибка загрузки'}`,
+                        'error',
+                        9000
+                    );
+                }
+            } else if (targetId && editIdValue && screeningRemovePoster) {
+                try {
+                    await api(`/api/admin/screenings/${targetId}/poster`, { method: 'DELETE' });
+                } catch (err) {
+                    posterFailed = true;
+                    showToast(`Не удалось удалить свою картинку: ${err.message || 'ошибка'}`, 'error', 9000);
+                }
+            }
+            if (posterFailed) {
+                if (!editIdValue && savedItem) {
+                    screeningId.value = String(savedItem.id);
+                    screeningFormTitle.textContent = 'Редактировать сеанс';
+                    screeningSubmit.textContent = 'Сохранить изменения';
+                    screeningCancelEdit.classList.remove('hidden');
+                    if (posterFile) screeningRemovePoster = false;
+                }
+            } else {
+                resetScreeningForm();
+            }
             refreshState();
         } catch (err) {
             await handleError(err, 'Не удалось сохранить сеанс');
+        } finally {
+            screeningSubmitting = false;
+            screeningSubmit.disabled = false;
         }
     });
 
@@ -1483,7 +1802,7 @@
         for (const msg of messages) {
             const row = makeEl('div', 'moderation-row');
             const meta = makeEl('div', 'moderation-meta');
-            meta.appendChild(makeEl('strong', '', msg.nickname));
+            appendNickname(meta, msg.nickname, msg.emoji);
             meta.appendChild(makeEl('span', 'muted small', formatDateTime(msg.createdAt, state.settings.timezone)));
             const text = makeEl('div', 'moderation-text', msg.text);
             const del = makeButton('Удалить', { action: 'delete', id: msg.id, className: 'btn btn-danger btn-small' });

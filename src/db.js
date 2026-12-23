@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS screenings (
     auto_start INTEGER NOT NULL DEFAULT 1,
     title_override TEXT,
     genre_override TEXT,
+    custom_poster_file TEXT,
     status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'playing', 'completed', 'cancelled', 'missed')),
     hidden_from_public INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
@@ -72,9 +73,19 @@ CREATE TABLE IF NOT EXISTS playback (
     duration_sec REAL NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS afisha_posters (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    image_file TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS chat_messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nickname TEXT NOT NULL,
+    author_emoji TEXT,
     text TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     deleted_at INTEGER
@@ -111,6 +122,12 @@ function migrate(db) {
         }
         if (!hasColumn(db, 'screenings', 'hidden_from_public')) {
             db.exec('ALTER TABLE screenings ADD COLUMN hidden_from_public INTEGER NOT NULL DEFAULT 0');
+        }
+        if (!hasColumn(db, 'screenings', 'custom_poster_file')) {
+            db.exec('ALTER TABLE screenings ADD COLUMN custom_poster_file TEXT');
+        }
+        if (!hasColumn(db, 'chat_messages', 'author_emoji')) {
+            db.exec('ALTER TABLE chat_messages ADD COLUMN author_emoji TEXT');
         }
     });
     tx();

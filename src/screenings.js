@@ -5,6 +5,12 @@ const { localInputToUtcMs } = require('./util/time');
 function mapScreening(row, mediaBase = '') {
     if (!row) return null;
     const base = String(mediaBase || '').replace(/\/+$/, '');
+    const customPosterUrl = row.custom_poster_file
+        ? `${base}/media/${row.custom_poster_file}?v=${row.updated_at}`
+        : null;
+    const mediaPosterUrl = row.poster_file
+        ? `${base}/media/${row.media_id}/poster.jpg?v=${row.media_updated_at}`
+        : null;
     return {
         id: row.id,
         mediaId: row.media_id,
@@ -18,7 +24,9 @@ function mapScreening(row, mediaBase = '') {
         genre: row.genre_override || row.media_genre || '',
         mediaTitle: row.media_title,
         mediaStatus: row.media_status,
-        posterUrl: row.poster_file ? `${base}/media/${row.media_id}/poster.jpg?v=${row.media_updated_at}` : null,
+        posterUrl: customPosterUrl || mediaPosterUrl,
+        customPosterUrl,
+        hasCustomPoster: Boolean(row.custom_poster_file),
         durationSec: row.media_duration_sec,
         createdAt: row.created_at,
         updatedAt: row.updated_at
@@ -31,8 +39,17 @@ const SELECT_BASE = `
     FROM screenings s JOIN media m ON m.id = s.media_id
 `;
 
-function createScreeningsService(db, { mediaBase = '' } = {}) {
+function createScreeningsService(db, { mediaBase = '', removePosterFile = null } = {}) {
     const map = (row) => mapScreening(row, mediaBase);
+
+    function cleanupPoster(file) {
+        if (!file || typeof removePosterFile !== 'function') return;
+        try {
+            removePosterFile(file);
+        } catch {
+            // ignore cleanup errors
+        }
+    }
 
     function getRow(id) {
         return db.prepare(`${SELECT_BASE} WHERE s.id = ?`).get(Number(id)) || null;
@@ -153,6 +170,7 @@ function createScreeningsService(db, { mediaBase = '' } = {}) {
             throw new HttpError(409, 'SCREENING_PLAYING', 'Нельзя удалить идущий сеанс — сначала завершите показ');
         }
         db.prepare('DELETE FROM screenings WHERE id = ?').run(row.id);
+        cleanupPoster(row.custom_poster_file);
         return true;
     }
 
@@ -166,11 +184,15 @@ function createScreeningsService(db, { mediaBase = '' } = {}) {
                 'Скрыть из афиши можно только завершённый сеанс'
             );
         }
-        db.prepare('UPDATE screenings SET hidden_from_public = ?, updated_at = ? WHERE id = ?').run(
-            hidden ? 1 : 0,
-            now,
-            row.id
-        );
+        const removedPoster = hidden ? row.custom_poster_file : null;
+        if (hidden) {
+            db.prepare(
+                'UPDATE screenings SET hidden_from_public = 1, custom_poster_file = NULL, updated_at = ? WHERE id = ?'
+            ).run(now, row.id);
+        } else {
+            db.prepare('UPDATE screenings SET hidden_from_public = 0, updated_at = ? WHERE id = ?').run(now, row.id);
+        }
+        cleanupPoster(removedPoster);
         return getScreening(row.id);
     }
 

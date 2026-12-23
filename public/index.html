@@ -2,15 +2,16 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-visual">
     <meta name="theme-color" content="#121212">
     <title>ИТД Cinema — совместный просмотр</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <script src="/config.js"></script>
     <script src="/js/boot.js"></script>
-    <link rel="stylesheet" href="/style.css?v=20261222-1">
-    <script src="/js/common.js?v=20261222-1" defer></script>
-    <script src="/js/viewer.js?v=20261222-1" defer></script>
+    <link rel="stylesheet" href="/style.css?v=20261223-1">
+    <script src="/js/common.js?v=20261223-1" defer></script>
+    <script src="/js/emoji-data.js?v=20261223-1" defer></script>
+    <script src="/js/viewer.js?v=20261223-1" defer></script>
 </head>
 <body class="viewer-page">
     <header class="topbar">
@@ -37,7 +38,21 @@
             <div class="login-logo" aria-hidden="true">ИТД</div>
             <h2 id="login-title">Добро пожаловать в кино!</h2>
             <p class="muted">Введите ник, чтобы войти в зал и писать в чат.</p>
-            <input type="text" id="nickname-input" placeholder="Ваш ник" maxlength="32" autocomplete="nickname" required>
+            <div class="nickname-row">
+                <button id="emoji-picker-btn" class="emoji-picker-btn" type="button" aria-label="Выбрать смайлик" aria-haspopup="dialog" aria-expanded="false" title="Выбрать смайлик">
+                    <span id="emoji-picker-value" aria-hidden="true">🙂</span>
+                </button>
+                <input type="text" id="nickname-input" placeholder="Ваш ник" maxlength="32" autocomplete="nickname" required>
+            </div>
+            <div id="emoji-picker" class="emoji-picker hidden" role="dialog" aria-label="Выбор смайлика">
+                <div class="emoji-picker-head">
+                    <input type="search" id="emoji-search" placeholder="Поиск смайлика" maxlength="60" aria-label="Поиск смайлика" autocomplete="off">
+                    <button id="emoji-clear-btn" class="btn btn-ghost btn-small" type="button">Без смайлика</button>
+                </div>
+                <div id="emoji-categories" class="emoji-categories" role="tablist" aria-label="Категории смайликов"></div>
+                <div id="emoji-grid" class="emoji-grid" role="listbox" aria-label="Смайлики"></div>
+                <p id="emoji-empty" class="emoji-empty hidden">Ничего не найдено</p>
+            </div>
             <p id="login-error" class="form-error hidden" role="alert"></p>
             <button id="join-btn" class="btn btn-primary btn-block" type="submit">Войти в зал</button>
         </form>
@@ -87,6 +102,14 @@
                         <svg class="player-control-icon icon-play" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5Z"></path></svg>
                     </button>
                     <span class="player-controls-spacer"></span>
+                    <div class="player-volume" id="player-volume">
+                        <button id="volume-btn" class="player-control-btn" type="button" aria-label="Выключить звук" title="Выключить звук" data-muted="false">
+                            <svg class="player-control-icon icon-volume" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"></path><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>
+                            <svg class="player-control-icon icon-volume-low" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"></path><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
+                            <svg class="player-control-icon icon-volume-muted" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"></path><path d="m22 9-6 6"></path><path d="m16 9 6 6"></path></svg>
+                        </button>
+                        <input id="volume-slider" class="player-volume-slider" type="range" min="0" max="100" step="1" value="100" aria-label="Громкость" title="Громкость">
+                    </div>
                     <button id="fullscreen-btn" class="player-control-btn" type="button" aria-label="На весь экран" title="На весь экран">
                         <svg class="player-control-icon icon-fullscreen" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"></path><path d="M16 3h3a2 2 0 0 1 2 2v3"></path><path d="M8 21H5a2 2 0 0 1-2-2v-3"></path><path d="M16 21h3a2 2 0 0 0 2-2v-3"></path></svg>
                         <svg class="player-control-icon icon-exit-fullscreen" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v3a2 2 0 0 1-2 2H3"></path><path d="M21 8h-3a2 2 0 0 1-2-2V3"></path><path d="M3 16h3a2 2 0 0 1 2 2v3"></path><path d="M16 21v-3a2 2 0 0 1 2-2h3"></path></svg>

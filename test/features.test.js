@@ -43,12 +43,16 @@ test('БД: миграция старой базы добавляет новые
         const db = openDb(dbPath);
         const mediaColumns = db.prepare('PRAGMA table_info(media)').all().map((c) => c.name);
         const screeningColumns = db.prepare('PRAGMA table_info(screenings)').all().map((c) => c.name);
+        const chatColumns = db.prepare('PRAGMA table_info(chat_messages)').all().map((c) => c.name);
         const tables = db
             .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
             .all()
             .map((r) => r.name);
         assert.ok(mediaColumns.includes('cancel_requested'));
         assert.ok(screeningColumns.includes('hidden_from_public'));
+        assert.ok(screeningColumns.includes('custom_poster_file'));
+        assert.ok(chatColumns.includes('author_emoji'));
+        assert.ok(tables.includes('afisha_posters'));
         assert.ok(tables.includes('ip_mutes'));
         assert.ok(tables.includes('ip_bans'));
         const oldMedia = db.prepare('SELECT * FROM media WHERE id = 1').get();

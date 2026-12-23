@@ -21,6 +21,7 @@ function serializeMessage(row) {
     return {
         id: row.id,
         nickname: row.nickname,
+        emoji: row.author_emoji || null,
         text: row.text,
         createdAt: row.created_at
     };
@@ -33,7 +34,7 @@ function listChatMessages(db, limit = 100) {
     const safeLimit = Math.max(1, Math.min(500, Number(limit) || 100));
     return db
         .prepare(
-            'SELECT id, nickname, text, created_at FROM chat_messages WHERE deleted_at IS NULL ORDER BY id DESC LIMIT ?'
+            'SELECT id, nickname, author_emoji, text, created_at FROM chat_messages WHERE deleted_at IS NULL ORDER BY id DESC LIMIT ?'
         )
         .all(safeLimit)
         .reverse()
@@ -46,12 +47,12 @@ function listChatMessagesPage(db, { limit = CHAT_PAGE_DEFAULT, beforeId = null }
     const rows = hasBefore
         ? db
               .prepare(
-                  'SELECT id, nickname, text, created_at FROM chat_messages WHERE deleted_at IS NULL AND id < ? ORDER BY id DESC LIMIT ?'
+                  'SELECT id, nickname, author_emoji, text, created_at FROM chat_messages WHERE deleted_at IS NULL AND id < ? ORDER BY id DESC LIMIT ?'
               )
               .all(beforeId, safeLimit + 1)
         : db
               .prepare(
-                  'SELECT id, nickname, text, created_at FROM chat_messages WHERE deleted_at IS NULL ORDER BY id DESC LIMIT ?'
+                  'SELECT id, nickname, author_emoji, text, created_at FROM chat_messages WHERE deleted_at IS NULL ORDER BY id DESC LIMIT ?'
               )
               .all(safeLimit + 1);
     const hasMore = rows.length > safeLimit;
@@ -62,11 +63,12 @@ function listChatMessagesPage(db, { limit = CHAT_PAGE_DEFAULT, beforeId = null }
     };
 }
 
-function addChatMessage(db, { nickname, text, createdAt = Date.now() }) {
+function addChatMessage(db, { nickname, emoji = null, text, createdAt = Date.now() }) {
+    const authorEmoji = emoji || null;
     const info = db
-        .prepare('INSERT INTO chat_messages (nickname, text, created_at) VALUES (?, ?, ?)')
-        .run(nickname, text, createdAt);
-    return { id: Number(info.lastInsertRowid), nickname, text, createdAt };
+        .prepare('INSERT INTO chat_messages (nickname, author_emoji, text, created_at) VALUES (?, ?, ?, ?)')
+        .run(nickname, authorEmoji, text, createdAt);
+    return { id: Number(info.lastInsertRowid), nickname, emoji: authorEmoji, text, createdAt };
 }
 
 function deleteChatMessage(db, id, now = Date.now()) {

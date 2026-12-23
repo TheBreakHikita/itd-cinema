@@ -3,7 +3,7 @@ const { getPublicSettings } = require('../settings');
 const { listChatMessagesPage, CHAT_PAGE_DEFAULT, CHAT_PAGE_MAX } = require('../chat');
 const { getRequestIp } = require('../ip');
 
-function createPublicRouter({ db, playback, screenings, auth, restrictions }) {
+function createPublicRouter({ db, playback, screenings, auth, restrictions, afisha }) {
     const router = express.Router();
 
     router.use((req, res, next) => {
@@ -101,7 +101,8 @@ function createPublicRouter({ db, playback, screenings, auth, restrictions }) {
         res.json({
             serverTimeMs: now,
             timezone: settings.timezone,
-            items: screenings.listPublic(now)
+            items: screenings.listPublic(now),
+            posters: afisha ? afisha.listPosters() : []
         });
     });
 

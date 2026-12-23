@@ -54,9 +54,27 @@ function absFromData(config, relativePath) {
     return resolved;
 }
 
-function createMediaService({ db, config, HttpError }) {
+function createMediaService({ db, config, HttpError, removePosterFile = null }) {
     const minReserve = () => config.minFreeDiskMb * 1024 * 1024;
     const mediaBase = String(config.selfOrigin || '').replace(/\/+$/, '');
+
+    function screeningPosterFiles(mediaId) {
+        return db
+            .prepare('SELECT custom_poster_file FROM screenings WHERE media_id = ? AND custom_poster_file IS NOT NULL')
+            .all(Number(mediaId))
+            .map((row) => row.custom_poster_file);
+    }
+
+    function cleanupPosterFiles(files) {
+        if (typeof removePosterFile !== 'function') return;
+        for (const file of files || []) {
+            try {
+                removePosterFile(file);
+            } catch {
+                // ignore cleanup errors
+            }
+        }
+    }
 
     function assertDiskSpace(requiredBytes = 0) {
         const available = freeDiskBytes(config.dataDir);
@@ -238,10 +256,12 @@ function createMediaService({ db, config, HttpError }) {
     }
 
     function cancelMedia(id) {
+        let posterFiles = [];
         const tx = db.transaction(() => {
             const row = getMediaRow(id);
             if (!row) throw new HttpError(404, 'MEDIA_NOT_FOUND', 'Фильм не найден');
             if (row.status === 'queued') {
+                posterFiles = screeningPosterFiles(row.id);
                 db.prepare('DELETE FROM screenings WHERE media_id = ?').run(row.id);
                 db.prepare('DELETE FROM media WHERE id = ?').run(row.id);
                 return { removed: true, cancelling: false, id: row.id };
@@ -253,7 +273,10 @@ function createMediaService({ db, config, HttpError }) {
             throw new HttpError(409, 'MEDIA_NOT_CANCELLABLE', 'Эту загрузку уже нельзя отменить');
         });
         const result = tx.immediate();
-        if (result.removed) cleanupMediaDirs(result.id);
+        if (result.removed) {
+            cleanupMediaDirs(result.id);
+            cleanupPosterFiles(posterFiles);
+        }
         return { removed: result.removed, cancelling: result.cancelling };
     }
 
@@ -265,12 +288,15 @@ function createMediaService({ db, config, HttpError }) {
         if (row.status === 'processing' || row.status === 'queued') {
             throw new HttpError(409, 'MEDIA_BUSY', 'Дождитесь завершения обработки фильма перед удалением');
         }
+        let posterFiles = [];
         const tx = db.transaction(() => {
+            posterFiles = screeningPosterFiles(row.id);
             db.prepare('DELETE FROM screenings WHERE media_id = ?').run(row.id);
             db.prepare('DELETE FROM media WHERE id = ?').run(row.id);
         });
         tx();
         cleanupMediaDirs(row.id);
+        cleanupPosterFiles(posterFiles);
         return true;
     }
 

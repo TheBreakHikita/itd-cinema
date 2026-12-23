@@ -7,10 +7,10 @@
     <meta name="robots" content="noindex, nofollow">
     <title>Админ-панель — ИТД Cinema</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="/style.css?v=20261222-1">
+    <link rel="stylesheet" href="/style.css?v=20261223-1">
     <script src="/config.js"></script>
-    <script src="/js/common.js?v=20261222-1" defer></script>
-    <script src="/js/admin.js?v=20261222-1" defer></script>
+    <script src="/js/common.js?v=20261223-1" defer></script>
+    <script src="/js/admin.js?v=20261223-1" defer></script>
 </head>
 <body class="admin-page">
     <header class="topbar">
@@ -50,6 +50,7 @@
             <button class="tab-btn active" type="button" data-tab="live">Эфир</button>
             <button class="tab-btn" type="button" data-tab="library">Библиотека</button>
             <button class="tab-btn" type="button" data-tab="schedule">Расписание</button>
+            <button class="tab-btn" type="button" data-tab="afisha">Афиша</button>
             <button class="tab-btn" type="button" data-tab="chat">Чат</button>
             <button class="tab-btn" type="button" data-tab="settings">Настройки</button>
         </nav>
@@ -252,6 +253,21 @@
                                 <span>Запускать автоматически в назначенное время, если зал свободен</span>
                             </label>
                         </div>
+                        <div class="form-row">
+                            <label class="field">
+                                <span>Своя картинка для афиши (необязательно)</span>
+                                <input type="file" id="screening-poster-file" accept="image/jpeg,image/png,image/webp">
+                                <span class="muted small">JPEG, PNG или WebP до 5 МБ. Без своей картинки показывается постер фильма из медиатеки.</span>
+                            </label>
+                            <div class="field">
+                                <span>Текущая своя картинка</span>
+                                <div id="screening-poster-preview" class="poster-edit-preview hidden">
+                                    <img id="screening-poster-image" alt="Своя картинка для афиши">
+                                </div>
+                                <span id="screening-poster-empty" class="muted small">Своя картинка не загружена.</span>
+                                <button id="screening-poster-remove" class="btn btn-ghost btn-small hidden" type="button">Удалить свою картинку</button>
+                            </div>
+                        </div>
                         <div class="button-row">
                             <button id="screening-submit" class="btn btn-primary" type="submit">Добавить в афишу</button>
                             <button id="screening-cancel-edit" class="btn btn-ghost hidden" type="button">Отменить редактирование</button>
@@ -269,6 +285,55 @@
                             <tbody id="screenings-list"></tbody>
                         </table>
                     </div>
+                </div>
+            </section>
+
+            <!-- АФИША БЕЗ ФИЛЬМА -->
+            <section class="tab-panel" data-tab-panel="afisha">
+                <div class="panel">
+                    <div class="panel-head">
+                        <h2 id="afisha-form-title">Новая запись в афише</h2>
+                    </div>
+                    <form id="afisha-form" class="form-stack" novalidate>
+                        <input type="hidden" id="afisha-id" value="">
+                        <div class="form-row">
+                            <label class="field">
+                                <span>Название</span>
+                                <input type="text" id="afisha-title" maxlength="120" placeholder="Например, премьера в пятницу" required>
+                            </label>
+                            <label class="field">
+                                <span>Описание (необязательно)</span>
+                                <textarea id="afisha-description" rows="2" maxlength="2000" placeholder="Короткий текст под картинкой"></textarea>
+                            </label>
+                        </div>
+                        <div class="form-row">
+                            <label class="field">
+                                <span>Картинка афиши</span>
+                                <input type="file" id="afisha-image" accept="image/jpeg,image/png,image/webp">
+                                <span class="muted small">JPEG, PNG или WebP до 5 МБ. Для новой записи картинка обязательна.</span>
+                            </label>
+                            <div class="field">
+                                <span>Предпросмотр</span>
+                                <div id="afisha-image-preview" class="poster-edit-preview hidden">
+                                    <img id="afisha-image-preview-img" alt="Предпросмотр картинки афиши">
+                                </div>
+                                <span id="afisha-image-empty" class="muted small">Картинка не выбрана.</span>
+                            </div>
+                        </div>
+                        <div class="button-row">
+                            <button id="afisha-submit" class="btn btn-primary" type="submit">Добавить в афишу</button>
+                            <button id="afisha-cancel-edit" class="btn btn-ghost hidden" type="button">Отменить редактирование</button>
+                        </div>
+                        <p class="muted small">Такая запись показывается в начале публичной афиши как анонс. Фильм в медиатеку и расписание не добавляется, запустить её в зале нельзя.</p>
+                    </form>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-head">
+                        <h2>Записи афиши</h2>
+                        <span id="afisha-count" class="muted small"></span>
+                    </div>
+                    <div id="afisha-list" class="afisha-admin-list"></div>
                 </div>
             </section>
 

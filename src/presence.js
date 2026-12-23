@@ -5,6 +5,7 @@ function createPresence() {
         users.set(socketId, {
             id: socketId,
             nickname: user.nickname,
+            emoji: user.emoji || null,
             ip: user.ip || '',
             browser: user.browser || '',
             connectedAt: user.connectedAt || Date.now()

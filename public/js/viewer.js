@@ -8,6 +8,14 @@
     const loginForm = $('#login-form');
     const nicknameInput = $('#nickname-input');
     const loginError = $('#login-error');
+    const emojiPickerBtn = $('#emoji-picker-btn');
+    const emojiPickerValue = $('#emoji-picker-value');
+    const emojiPicker = $('#emoji-picker');
+    const emojiSearch = $('#emoji-search');
+    const emojiClearBtn = $('#emoji-clear-btn');
+    const emojiCategories = $('#emoji-categories');
+    const emojiGrid = $('#emoji-grid');
+    const emojiEmpty = $('#emoji-empty');
     const logoutBtn = $('#logout-btn');
     const banOverlay = $('#ban-overlay');
     const banReason = $('#ban-reason');
@@ -26,6 +34,9 @@
     const playerControls = $('#player-controls');
     const playPauseBtn = $('#play-pause-btn');
     const fullscreenBtn = $('#fullscreen-btn');
+    const playerVolume = $('#player-volume');
+    const volumeBtn = $('#volume-btn');
+    const volumeSlider = $('#volume-slider');
     const nowTitle = $('#now-title');
     const nowMeta = $('#now-meta');
     const nowStatus = $('#now-status');
@@ -46,8 +57,35 @@
 
     const CHAT_PAGE_SIZE = 50;
     const CHAT_COMPACT_KEY = 'itd_chat_compact';
+    const PLAYER_VOLUME_KEY = 'itd_player_volume';
+    const PLAYER_MUTED_KEY = 'itd_player_muted';
+    const PLAYER_CONTROLS_HIDE_MS = 3000;
+    const EMOJI_KEY = 'sync_cinema_emoji';
+    const EMOJI_CATALOG = (window.ITD_EMOJI_DATA && window.ITD_EMOJI_DATA.groups) || [];
+    const KNOWN_EMOJIS = new Set((window.ITD_EMOJI_DATA && window.ITD_EMOJI_DATA.emojis) || []);
+    const EMOJI_GROUP_ICONS = {
+        'smileys-emotion': '😀',
+        'people-body': '🧑',
+        'animals-nature': '🐻',
+        'food-drink': '🍔',
+        'travel-places': '✈️',
+        activities: '⚽',
+        objects: '💡',
+        symbols: '🔣',
+        flags: '🏳️'
+    };
 
     let nickname = localStorage.getItem('sync_cinema_nickname') || '';
+    let playerEmoji = '';
+    try {
+        const storedEmoji = localStorage.getItem(EMOJI_KEY) || '';
+        if (KNOWN_EMOJIS.has(storedEmoji)) playerEmoji = storedEmoji;
+    } catch {
+        playerEmoji = '';
+    }
+    let emojiCategoryIndex = 0;
+    let emojiSearchQuery = '';
+    let emojiSearchTimer = null;
     let joined = false;
     let connectedOnce = false;
     let settings = {
@@ -81,6 +119,32 @@
     let localPaused = false;
     let pseudoFullscreen = false;
     let controlsHideTimer = null;
+    let controlsPointerDown = false;
+    let playerVolumeValue = 1;
+    let playerMutedState = false;
+    let volumeAdjustable = true;
+    let viewportBaseHeight = 0;
+    let viewportRaf = null;
+
+    try {
+        const storedVolumeRaw = localStorage.getItem(PLAYER_VOLUME_KEY);
+        if (storedVolumeRaw !== null && storedVolumeRaw !== '') {
+            const storedVolume = Number(storedVolumeRaw);
+            if (Number.isFinite(storedVolume)) {
+                playerVolumeValue = Math.min(1, Math.max(0, storedVolume));
+            }
+        }
+        playerMutedState = localStorage.getItem(PLAYER_MUTED_KEY) === '1';
+    } catch {
+        playerVolumeValue = 1;
+        playerMutedState = false;
+    }
+
+    function isIosDevice() {
+        const ua = String(navigator.userAgent || '');
+        if (/iP(hone|ad|od)/.test(ua)) return true;
+        return navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints) > 1;
+    }
 
     const socket = socketIo();
     const clock = createClock(socket);
@@ -98,6 +162,175 @@
         const hue = (hash >>> 0) % 360;
         return `hsl(${hue} 78% 68%)`;
     }
+
+    // --- Чат: смайлик перед ником ---
+    function updateEmojiButton() {
+        emojiPickerValue.textContent = playerEmoji || '🙂';
+        emojiPickerBtn.classList.toggle('has-emoji', Boolean(playerEmoji));
+        const label = playerEmoji ? `Сменить смайлик: ${playerEmoji}` : 'Выбрать смайлик';
+        emojiPickerBtn.setAttribute('aria-label', label);
+        emojiPickerBtn.title = label;
+    }
+
+    function persistPlayerEmoji() {
+        try {
+            if (playerEmoji) localStorage.setItem(EMOJI_KEY, playerEmoji);
+            else localStorage.removeItem(EMOJI_KEY);
+        } catch {
+            // localStorage may be unavailable
+        }
+    }
+
+    function selectPlayerEmoji(value) {
+        const next = String(value || '').trim();
+        playerEmoji = KNOWN_EMOJIS.has(next) ? next : '';
+        updateEmojiButton();
+        persistPlayerEmoji();
+    }
+
+    function normalizeEmojiSearch(value) {
+        return String(value || '')
+            .toLocaleLowerCase('ru-RU')
+            .replace(/ё/g, 'е')
+            .trim();
+    }
+
+    function updateEmojiCategoryTabs() {
+        emojiCategories.querySelectorAll('.emoji-category-btn').forEach((btn, index) => {
+            btn.setAttribute('aria-selected', String(index === emojiCategoryIndex));
+        });
+    }
+
+    function buildEmojiCategoryTabs() {
+        emojiCategories.textContent = '';
+        EMOJI_CATALOG.forEach((group, index) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'emoji-category-btn';
+            btn.setAttribute('role', 'tab');
+            btn.setAttribute('aria-selected', String(index === emojiCategoryIndex));
+            btn.setAttribute('aria-label', group.label || 'Категория');
+            btn.title = group.label || 'Категория';
+            const icon = EMOJI_GROUP_ICONS[group.key] || (group.emojis && group.emojis[0] && group.emojis[0].e) || '?';
+            btn.textContent = icon;
+            btn.addEventListener('click', () => {
+                emojiCategoryIndex = index;
+                emojiSearch.value = '';
+                emojiSearchQuery = '';
+                clearTimeout(emojiSearchTimer);
+                updateEmojiCategoryTabs();
+                renderEmojiGrid();
+            });
+            emojiCategories.appendChild(btn);
+        });
+    }
+
+    function getEmojiItems() {
+        if (emojiSearchQuery) {
+            const seen = new Set();
+            const result = [];
+            const query = normalizeEmojiSearch(emojiSearchQuery);
+            for (const group of EMOJI_CATALOG) {
+                for (const item of group.emojis || []) {
+                    if (seen.has(item.e)) continue;
+                    const haystack = normalizeEmojiSearch(`${item.l || ''} ${item.s || ''}`);
+                    if (!haystack.includes(query)) continue;
+                    seen.add(item.e);
+                    result.push(item);
+                }
+            }
+            return result;
+        }
+        const group = EMOJI_CATALOG[emojiCategoryIndex];
+        return (group && group.emojis) || [];
+    }
+
+    function renderEmojiGrid() {
+        emojiGrid.textContent = '';
+        const items = getEmojiItems();
+        const fragment = document.createDocumentFragment();
+        for (const item of items) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'emoji-option';
+            btn.setAttribute('role', 'option');
+            btn.setAttribute('aria-selected', String(item.e === playerEmoji));
+            btn.setAttribute('aria-label', item.l || item.e);
+            btn.title = item.l || item.e;
+            btn.dataset.emoji = item.e;
+            btn.textContent = item.e;
+            fragment.appendChild(btn);
+        }
+        emojiGrid.appendChild(fragment);
+        emojiGrid.scrollTop = 0;
+        emojiEmpty.classList.toggle('hidden', items.length > 0);
+    }
+
+    function setEmojiPickerOpen(open) {
+        const shouldOpen = Boolean(open) && EMOJI_CATALOG.length > 0;
+        emojiPicker.classList.toggle('hidden', !shouldOpen);
+        emojiPickerBtn.setAttribute('aria-expanded', String(shouldOpen));
+        if (!shouldOpen) return;
+        clearTimeout(emojiSearchTimer);
+        emojiSearch.value = '';
+        emojiSearchQuery = '';
+        if (!emojiCategories.children.length) buildEmojiCategoryTabs();
+        updateEmojiCategoryTabs();
+        renderEmojiGrid();
+        if (window.matchMedia && window.matchMedia('(pointer: fine)').matches) {
+            try {
+                emojiSearch.focus({ preventScroll: true });
+            } catch {
+                emojiSearch.focus();
+            }
+        }
+    }
+
+    emojiPickerBtn.addEventListener('click', () => {
+        setEmojiPickerOpen(emojiPicker.classList.contains('hidden'));
+    });
+
+    emojiSearch.addEventListener('input', () => {
+        clearTimeout(emojiSearchTimer);
+        emojiSearchTimer = setTimeout(() => {
+            emojiSearchQuery = emojiSearch.value;
+            renderEmojiGrid();
+        }, 70);
+    });
+
+    emojiSearch.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        clearTimeout(emojiSearchTimer);
+        emojiSearchQuery = emojiSearch.value;
+        renderEmojiGrid();
+    });
+
+    emojiGrid.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-emoji]');
+        if (!btn) return;
+        selectPlayerEmoji(btn.dataset.emoji);
+        setEmojiPickerOpen(false);
+        nicknameInput.focus();
+    });
+
+    emojiClearBtn.addEventListener('click', () => {
+        selectPlayerEmoji('');
+        setEmojiPickerOpen(false);
+        nicknameInput.focus();
+    });
+
+    document.addEventListener('pointerdown', (e) => {
+        if (emojiPicker.classList.contains('hidden')) return;
+        if (emojiPicker.contains(e.target) || emojiPickerBtn.contains(e.target)) return;
+        setEmojiPickerOpen(false);
+    });
+
+    document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape' || emojiPicker.classList.contains('hidden')) return;
+        setEmojiPickerOpen(false);
+        emojiPickerBtn.focus();
+    });
 
     // --- Чат: компактный вид ---
     function applyChatCompact() {
@@ -121,6 +354,35 @@
         chatNewBtn.classList.add('hidden');
     }
 
+    // --- Мобильная клавиатура: стабильная высота и только подъём поля ввода ---
+    function syncViewport({ forceBase = false } = {}) {
+        const vv = window.visualViewport;
+        const height = Math.max(1, vv ? vv.height : window.innerHeight);
+        const offsetTop = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
+        if (forceBase || !viewportBaseHeight) viewportBaseHeight = height;
+        const difference = viewportBaseHeight - height;
+        const touchPrimary = Boolean(
+            window.matchMedia && window.matchMedia('(pointer: coarse)').matches
+        );
+        const keyboardOpen = touchPrimary && difference > 100;
+        if (!keyboardOpen) viewportBaseHeight = height;
+        const keyboardInset = keyboardOpen ? Math.max(0, Math.round(difference)) : 0;
+        const wasNearBottom = isChatNearBottom();
+        document.documentElement.style.setProperty('--viewport-h', `${Math.round(viewportBaseHeight)}px`);
+        document.documentElement.style.setProperty('--vv-top', `${offsetTop}px`);
+        document.documentElement.style.setProperty('--keyboard-inset', `${keyboardInset}px`);
+        document.body.classList.toggle('keyboard-open', keyboardOpen);
+        if (wasNearBottom) scrollChatToBottom();
+    }
+
+    function scheduleViewportSync() {
+        if (viewportRaf !== null) return;
+        viewportRaf = requestAnimationFrame(() => {
+            viewportRaf = null;
+            syncViewport();
+        });
+    }
+
     function updateChatEmptyState() {
         chatEmpty.classList.toggle('hidden', Boolean(chatMessages.querySelector('.message')));
     }
@@ -135,6 +397,13 @@
         const div = document.createElement('div');
         div.className = 'message';
         div.dataset.messageId = String(msg.id);
+        if (msg.emoji) {
+            const emoji = document.createElement('span');
+            emoji.className = 'message-author-emoji';
+            emoji.textContent = msg.emoji;
+            emoji.setAttribute('aria-hidden', 'true');
+            div.appendChild(emoji);
+        }
         const author = document.createElement('strong');
         author.className = 'message-author';
         author.textContent = `${msg.nickname}:`;
@@ -403,7 +672,7 @@
             clearTimeout(retryJoinTimer);
             retryJoinTimer = null;
         }
-        socket.timeout(6000).emit('user:join', { nickname: clean }, (err, res) => {
+        socket.timeout(6000).emit('user:join', { nickname: clean, emoji: playerEmoji || null }, (err, res) => {
             if (err || !res || !res.ok) {
                 joined = false;
                 if (res && res.code === 'IP_BANNED') {
@@ -426,7 +695,11 @@
                 return;
             }
             nickname = res.nickname || clean;
+            const repliedEmoji = res.emoji === undefined ? playerEmoji : res.emoji;
+            playerEmoji = KNOWN_EMOJIS.has(repliedEmoji) ? repliedEmoji : '';
             localStorage.setItem('sync_cinema_nickname', nickname);
+            persistPlayerEmoji();
+            updateEmojiButton();
             joined = true;
             hideLoginError();
             hideBan();
@@ -454,12 +727,114 @@
         videoLoading.classList.toggle('hidden', !show || localPaused);
     }
 
+    // --- Плеер: громкость и панель управления ---
+    function persistAudioSettings() {
+        try {
+            localStorage.setItem(PLAYER_VOLUME_KEY, String(playerVolumeValue));
+            localStorage.setItem(PLAYER_MUTED_KEY, playerMutedState ? '1' : '0');
+        } catch {
+            // localStorage may be unavailable
+        }
+    }
+
+    function effectiveMuted() {
+        return playerMutedState || playerVolumeValue <= 0;
+    }
+
+    function updateVolumeUi() {
+        const muted = effectiveMuted();
+        const level = playerVolumeValue >= 0.5 ? 'high' : 'low';
+        playerControls.dataset.muted = String(muted);
+        playerControls.dataset.volumeLevel = level;
+        const sliderValue = Math.round(playerVolumeValue * 100);
+        if (Number(volumeSlider.value) !== sliderValue) volumeSlider.value = String(sliderValue);
+        const label = muted ? 'Включить звук' : 'Выключить звук';
+        volumeBtn.setAttribute('aria-label', label);
+        volumeBtn.title = label;
+        playerVolume.dataset.disabled = String(!volumeAdjustable);
+    }
+
+    function applyAudioSettings() {
+        if (volumeAdjustable) {
+            try {
+                video.volume = playerVolumeValue;
+            } catch {
+                volumeAdjustable = false;
+            }
+        }
+        video.muted = effectiveMuted();
+        updateVolumeUi();
+    }
+
+    function configureVolumeSupport() {
+        if (isIosDevice()) {
+            volumeAdjustable = false;
+            volumeSlider.disabled = true;
+            volumeSlider.title = 'Громкость регулируется кнопками телефона';
+            volumeSlider.setAttribute('aria-label', 'Громкость регулируется кнопками телефона');
+        }
+        applyAudioSettings();
+    }
+
+    function setPlayerVolume(nextVolume, { unmute = true } = {}) {
+        playerVolumeValue = Math.min(1, Math.max(0, Number(nextVolume) || 0));
+        if (unmute && playerVolumeValue > 0) playerMutedState = false;
+        if (playerVolumeValue <= 0) playerMutedState = true;
+        applyAudioSettings();
+        persistAudioSettings();
+    }
+
+    function togglePlayerMute() {
+        if (effectiveMuted()) {
+            if (playerVolumeValue <= 0) playerVolumeValue = 0.5;
+            playerMutedState = false;
+        } else {
+            playerMutedState = true;
+        }
+        applyAudioSettings();
+        persistAudioSettings();
+    }
+
+    function isKeyboardFocusInsideControls() {
+        const active = document.activeElement;
+        if (!active || !playerControls.contains(active)) return false;
+        try {
+            return active.matches(':focus-visible');
+        } catch {
+            return false;
+        }
+    }
+
+    function shouldAutoHideControls() {
+        if (!isPlaybackActive() || localPaused || !desired || !desired.isPlaying || video.paused) return false;
+        if (controlsPointerDown) return false;
+        if (isKeyboardFocusInsideControls()) return false;
+        return true;
+    }
+
+    function clearControlsHideTimer() {
+        if (controlsHideTimer) {
+            clearTimeout(controlsHideTimer);
+            controlsHideTimer = null;
+        }
+    }
+
+    function scheduleControlsHide() {
+        clearControlsHideTimer();
+        if (!shouldAutoHideControls()) return;
+        controlsHideTimer = setTimeout(() => {
+            controlsHideTimer = null;
+            if (!shouldAutoHideControls()) return;
+            videoWrap.classList.remove('controls-visible');
+        }, PLAYER_CONTROLS_HIDE_MS);
+    }
+
     function updatePlayerControls() {
         const active = isPlaybackActive();
         playerControls.classList.toggle('hidden', !active);
         if (!active) {
             videoWrap.classList.remove('controls-visible');
-            clearTimeout(controlsHideTimer);
+            clearControlsHideTimer();
         }
         const paused = localPaused || !active || !desired || !desired.isPlaying || video.paused;
         playerControls.dataset.paused = String(Boolean(paused));
@@ -474,13 +849,8 @@
         if (!isPlaybackActive()) return;
         playerControls.classList.remove('hidden');
         videoWrap.classList.add('controls-visible');
-        clearTimeout(controlsHideTimer);
-        if (autoHide && !localPaused && desired.isPlaying && !video.paused) {
-            controlsHideTimer = setTimeout(() => {
-                if (playerControls.contains(document.activeElement)) return;
-                videoWrap.classList.remove('controls-visible');
-            }, 3000);
-        }
+        clearControlsHideTimer();
+        if (autoHide) scheduleControlsHide();
     }
 
     function resetLocalPause() {
@@ -735,7 +1105,10 @@
     }
 
     // --- События видео и плеера ---
-    video.addEventListener('loadedmetadata', () => syncNow(true));
+    video.addEventListener('loadedmetadata', () => {
+        applyAudioSettings();
+        syncNow(true);
+    });
     video.addEventListener('canplay', () => {
         showLoading(false);
         syncNow(false);
@@ -784,11 +1157,62 @@
         showPlayerControls();
     });
     localResumeBtn.addEventListener('click', () => resumeLocalPlayback());
-    fullscreenBtn.addEventListener('click', () => toggleFullscreen());
+    fullscreenBtn.addEventListener('click', () => {
+        toggleFullscreen();
+        showPlayerControls();
+    });
 
-    videoWrap.addEventListener('pointermove', () => showPlayerControls());
-    videoWrap.addEventListener('pointerdown', () => showPlayerControls());
+    volumeBtn.addEventListener('click', () => {
+        togglePlayerMute();
+        showPlayerControls();
+    });
+    volumeSlider.addEventListener('input', () => {
+        setPlayerVolume(Number(volumeSlider.value) / 100);
+        showPlayerControls();
+    });
+    volumeSlider.addEventListener('change', () => showPlayerControls());
+
+    videoWrap.addEventListener('pointermove', (e) => {
+        if (e.pointerType === 'touch') return;
+        showPlayerControls();
+    });
+    videoWrap.addEventListener('pointerdown', (e) => {
+        if (playerControls.contains(e.target)) controlsPointerDown = true;
+        showPlayerControls();
+    });
+    const finishControlsPointer = () => {
+        if (!controlsPointerDown) return;
+        controlsPointerDown = false;
+        const active = document.activeElement;
+        if (active && playerControls.contains(active) && typeof active.blur === 'function') {
+            active.blur();
+        }
+        scheduleControlsHide();
+    };
+    window.addEventListener('pointerup', finishControlsPointer);
+    window.addEventListener('pointercancel', finishControlsPointer);
+    playerControls.addEventListener('pointerdown', () => {
+        controlsPointerDown = true;
+        showPlayerControls();
+    });
+    playerControls.addEventListener('focusin', (e) => {
+        if (e.target && typeof e.target.matches === 'function' && e.target.matches(':focus-visible')) {
+            showPlayerControls({ autoHide: false });
+        }
+    });
+    playerControls.addEventListener('focusout', () => {
+        setTimeout(() => showPlayerControls(), 0);
+    });
     videoWrap.addEventListener('mouseenter', () => showPlayerControls());
+
+    if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', scheduleViewportSync);
+        window.visualViewport.addEventListener('scroll', scheduleViewportSync);
+    }
+    window.addEventListener('resize', scheduleViewportSync);
+    window.addEventListener('orientationchange', () => {
+        setTimeout(() => syncViewport({ forceBase: true }), 350);
+    });
 
     document.addEventListener('fullscreenchange', () => syncFullscreenUi());
     document.addEventListener('webkitfullscreenchange', () => syncFullscreenUi());
@@ -835,10 +1259,14 @@
     });
 
     chatInput.addEventListener('focus', () => {
-        document.body.classList.add('chat-input-focused');
         if (isChatNearBottom()) scrollChatToBottom();
+        scheduleViewportSync();
+        setTimeout(scheduleViewportSync, 320);
     });
-    chatInput.addEventListener('blur', () => document.body.classList.remove('chat-input-focused'));
+    chatInput.addEventListener('blur', () => {
+        scheduleViewportSync();
+        setTimeout(scheduleViewportSync, 320);
+    });
 
     chatForm.addEventListener('submit', (e) => {
         e.preventDefault();
@@ -966,6 +1394,10 @@
 
     // --- Старт ---
     (async function init() {
+        syncViewport({ forceBase: true });
+        updateEmojiButton();
+        if (!EMOJI_CATALOG.length) emojiPickerBtn.disabled = true;
+        configureVolumeSupport();
         applyChatCompact();
         videoWrap.classList.remove('is-active');
         const hasSavedNickname = Boolean(nickname);
