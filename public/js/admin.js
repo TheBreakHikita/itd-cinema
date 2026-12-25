@@ -49,6 +49,10 @@
     const liveMediaSelect = $('#live-media-select');
     const usersList = $('#users-list');
     const usersCount = $('#users-count');
+    const visitorsList = $('#visitors-list');
+    const visitorsCount = $('#visitors-count');
+    const visitorsSearch = $('#visitors-search');
+    const visitorsMoreBtn = $('#visitors-more-btn');
     const restrictionsList = $('#restrictions-list');
     const restrictionsCount = $('#restrictions-count');
     const manualIp = $('#manual-ip');
@@ -92,6 +96,8 @@
     const introList = $('#intro-list');
     const introSelectedLabel = $('#intro-selected-label');
     const introClearBtn = $('#intro-clear-btn');
+    const introShuffle = $('#intro-shuffle');
+    const introOnceDay = $('#intro-once-day');
 
     const adForm = $('#ad-upload-form');
     const adFile = $('#ad-file');
@@ -107,6 +113,8 @@
     const adCancelBtn = $('#ad-cancel-btn');
     const adsList = $('#ads-list');
     const adsSelectedLabel = $('#ads-selected-label');
+    const adShuffle = $('#ad-shuffle');
+    const adOnceDay = $('#ad-once-day');
     const adEditModal = $('#ad-edit-modal');
     const adEditForm = $('#ad-edit-form');
     const adEditId = $('#ad-edit-id');
@@ -149,6 +157,7 @@
     const screeningStarts = $('#screening-starts');
     const screeningTitleOverride = $('#screening-title-override');
     const screeningGenreOverride = $('#screening-genre-override');
+    const screeningDescriptionOverride = $('#screening-description-override');
     const screeningAuto = $('#screening-auto');
     const screeningPosterFile = $('#screening-poster-file');
     const screeningPosterPreview = $('#screening-poster-preview');
@@ -189,6 +198,10 @@
     const chatEnabled = $('#chat-enabled');
     const chatSlow = $('#chat-slow');
     const chatBanned = $('#chat-banned');
+    const chatBlockLinks = $('#chat-block-links');
+    const chatBlockZalgo = $('#chat-block-zalgo');
+    const chatBlockBannedWords = $('#chat-block-banned-words');
+    const chatAntiSpam = $('#chat-antispam');
     const chatModerationList = $('#chat-moderation-list');
     const chatClearBtn = $('#chat-clear-btn');
 
@@ -234,6 +247,14 @@
     let screeningPosterObjectUrl = '';
     let screeningRemovePoster = false;
     let pairingCodeExpiresAt = null;
+    let visitorsItems = [];
+    let visitorsTotal = 0;
+    let visitorsLimit = 50;
+    let visitorsLoading = false;
+    let visitorsTimer = null;
+    let pendingScreeningPosterFile = null;
+    let pendingAfishaFile = null;
+    let screeningAutoDefault = true;
 
     function initSocket() {
         if (socket) return;
@@ -358,6 +379,7 @@
             const data = await api('/api/admin/state');
             state = data;
             renderAll();
+            if (currentTab === 'live') loadVisitors();
         } catch (err) {
             if (err.status === 401) onUnauthorized();
             // сетевые ошибки не спамим: баннер соединения уже показан
@@ -370,11 +392,91 @@
         }
     }
 
+    async function loadVisitors() {
+        if (!authenticated || visitorsLoading) return;
+        visitorsLoading = true;
+        try {
+            const search = visitorsSearch ? visitorsSearch.value.trim() : '';
+            const query = new URLSearchParams({
+                search,
+                limit: String(visitorsLimit),
+                offset: '0'
+            });
+            const data = await api(`/api/admin/visitors?${query.toString()}`);
+            visitorsItems = data.items || [];
+            visitorsTotal = Number(data.total) || 0;
+            renderVisitors();
+        } catch (err) {
+            if (err && err.status === 401) onUnauthorized();
+        } finally {
+            visitorsLoading = false;
+        }
+    }
+
+    function renderVisitors() {
+        if (!visitorsList) return;
+        visitorsList.textContent = '';
+        const { mutes, bans } = restrictionMaps();
+        if (visitorsCount) {
+            visitorsCount.textContent = `${visitorsTotal} чел.`;
+        }
+        if (!visitorsItems.length) {
+            visitorsList.appendChild(emptyRow(5, 'Сохранённых пользователей пока нет'));
+            if (visitorsMoreBtn) visitorsMoreBtn.classList.add('hidden');
+            return;
+        }
+        for (const visitor of visitorsItems) {
+            const tr = document.createElement('tr');
+            const tdNick = document.createElement('td');
+            tdNick.dataset.label = 'Никнейм';
+            appendNickname(tdNick, visitor.nickname, visitor.emoji);
+            const tdIp = document.createElement('td');
+            tdIp.dataset.label = 'IP-адрес';
+            tdIp.appendChild(makeEl('code', '', visitor.ip || '—'));
+            const tdSeen = document.createElement('td');
+            tdSeen.dataset.label = 'Последний вход';
+            tdSeen.textContent =
+                state && state.settings
+                    ? formatDateTime(visitor.lastSeenAt, state.settings.timezone)
+                    : '—';
+            const tdStatus = document.createElement('td');
+            tdStatus.dataset.label = 'Статус';
+            const statusWrap = makeEl('div', 'row-actions');
+            if (visitor.online) statusWrap.appendChild(makeBadge('Онлайн', 'ready'));
+            const muted = mutes.get(visitor.ip);
+            const banned = bans.get(visitor.ip);
+            if (banned) statusWrap.appendChild(makeBadge('Бан', 'failed'));
+            else if (muted) statusWrap.appendChild(makeBadge('Мут', 'paused'));
+            if (!statusWrap.childNodes.length) statusWrap.appendChild(makeEl('span', 'muted small', 'Офлайн'));
+            tdStatus.appendChild(statusWrap);
+            const tdActions = document.createElement('td');
+            tdActions.dataset.label = 'Действия';
+            const actions = makeEl('div', 'row-actions');
+            const ip = visitor.ip || '';
+            if (banned) {
+                actions.appendChild(makeIpButton('Разбанить', 'unban', ip, 'btn btn-secondary btn-small'));
+            } else if (muted) {
+                actions.appendChild(makeIpButton('Размутить', 'unmute', ip, 'btn btn-secondary btn-small'));
+                actions.appendChild(makeIpButton('Забанить', 'ban', ip, 'btn btn-danger btn-small'));
+            } else {
+                actions.appendChild(makeIpButton('Замутить', 'mute', ip));
+                actions.appendChild(makeIpButton('Забанить', 'ban', ip, 'btn btn-danger btn-small'));
+            }
+            tdActions.appendChild(actions);
+            tr.append(tdNick, tdIp, tdSeen, tdStatus, tdActions);
+            visitorsList.appendChild(tr);
+        }
+        if (visitorsMoreBtn) {
+            visitorsMoreBtn.classList.toggle('hidden', visitorsItems.length >= visitorsTotal);
+        }
+    }
+
     function renderAll() {
         if (!state) return;
         renderMediaSelects();
         renderPlayback();
         renderUsers();
+        renderVisitors();
         renderRestrictions();
         renderStorage();
         renderIntros();
@@ -489,6 +591,22 @@
 
     tabButtons.forEach((btn) => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
 
+    if (visitorsSearch) {
+        visitorsSearch.addEventListener('input', () => {
+            clearTimeout(visitorsTimer);
+            visitorsTimer = setTimeout(() => {
+                visitorsLimit = 50;
+                loadVisitors();
+            }, 300);
+        });
+    }
+    if (visitorsMoreBtn) {
+        visitorsMoreBtn.addEventListener('click', () => {
+            visitorsLimit += 50;
+            loadVisitors();
+        });
+    }
+
     // --- Общие помощники ---
     function makeEl(tag, className, text) {
         const node = document.createElement(tag);
@@ -571,6 +689,60 @@
         }
     }
 
+    function enableImagePaste(input, { onFile, maxBytes = 5 * 1024 * 1024 } = {}) {
+        if (!input) return;
+        const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+        const field = input.closest('.field') || input.parentElement || input;
+        if (field && field !== input) {
+            field.tabIndex = 0;
+            field.classList.add('image-paste-zone');
+            field.title = 'Можно вставить картинку из буфера (Ctrl+V)';
+        }
+        const handlePaste = (e) => {
+            const clipboard = e.clipboardData;
+            if (!clipboard) return;
+            let file = null;
+            if (clipboard.files && clipboard.files.length) {
+                file = Array.from(clipboard.files).find((item) => item.type && item.type.startsWith('image/')) || null;
+            }
+            if (!file && clipboard.items) {
+                for (const item of clipboard.items) {
+                    if (item.kind === 'file' && item.type && item.type.startsWith('image/')) {
+                        file = item.getAsFile();
+                        if (file) break;
+                    }
+                }
+            }
+            if (!file) return;
+            e.preventDefault();
+            if (!allowedTypes.includes(file.type)) {
+                showToast('Можно вставить только JPEG, PNG или WebP', 'error');
+                return;
+            }
+            if (file.size > maxBytes) {
+                showToast('Картинка больше 5 МБ — выберите файл меньше', 'error');
+                return;
+            }
+            const named = file.name
+                ? file
+                : new File([file], `clipboard-${Date.now()}.${file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg'}`, {
+                      type: file.type
+                  });
+            if (typeof DataTransfer !== 'undefined') {
+                try {
+                    const transfer = new DataTransfer();
+                    transfer.items.add(named);
+                    input.files = transfer.files;
+                } catch {
+                    // браузер не даёт подменить files — форма возьмёт файл из onFile
+                }
+            }
+            if (onFile) onFile(named);
+            showToast('Картинка вставлена из буфера', 'success');
+        };
+        field.addEventListener('paste', handlePaste);
+    }
+
     // --- Селекты медиа ---
     function fillMediaSelect(select, items, placeholder) {
         const previous = select.value;
@@ -596,7 +768,6 @@
     function renderMediaSelects() {
         const ready = state.media.filter((m) => m.status === 'ready');
         fillMediaSelect(liveMediaSelect, ready, 'Нет готовых фильмов');
-        fillMediaSelect(screeningMedia, ready, 'Нет готовых фильмов');
         fillMediaSelect(queueMedia, ready, 'Нет готовых фильмов');
         fillMediaSelect(queueAfterMedia, ready, 'Нет готовых фильмов');
     }
@@ -960,6 +1131,7 @@
     }
 
     usersList.addEventListener('click', onRestrictionTableClick);
+    if (visitorsList) visitorsList.addEventListener('click', onRestrictionTableClick);
     restrictionsList.addEventListener('click', onRestrictionTableClick);
 
     restrictionDuration.addEventListener('change', () => {
@@ -1062,14 +1234,22 @@
     function renderIntros() {
         if (!state) return;
         const items = state.intros || [];
-        const selectedId = state.settings ? Number(state.settings.introMediaId) || null : null;
-        const selected = selectedId ? items.find((item) => item.id === selectedId) : null;
-        introSelectedLabel.textContent = selected
-            ? `Выбрано: ${selected.title}`
-            : selectedId
-              ? 'Выбранное видео не найдено'
-              : 'Вступление не выбрано';
-        introClearBtn.disabled = !selectedId;
+        const settings = state.settings || {};
+        if (introShuffle) introShuffle.checked = Boolean(settings.shuffleIntros);
+        if (introOnceDay) introOnceDay.checked = Boolean(settings.introsOncePerDay);
+        const selectedIds = Array.isArray(settings.introMediaIds)
+            ? settings.introMediaIds.map(Number).filter((id) => Number.isInteger(id) && id > 0)
+            : settings.introMediaId
+              ? [Number(settings.introMediaId)]
+              : [];
+        const selectedSet = new Set(selectedIds);
+        const selectedNames = items.filter((item) => selectedSet.has(item.id)).map((item) => item.title);
+        introSelectedLabel.textContent = selectedNames.length
+            ? `Выбрано заставок: ${selectedNames.length}${selectedNames.length <= 2 ? ` (${selectedNames.join(', ')})` : ''}`
+            : selectedIds.length
+              ? 'Выбранные заставки не найдены'
+              : 'Заставки не выбраны';
+        introClearBtn.disabled = !selectedIds.length;
         introList.textContent = '';
         if (!items.length) {
             introList.appendChild(emptyRow(4, 'Видео перед показом ещё не загружено.'));
@@ -1095,8 +1275,8 @@
             const filmText = makeEl('div', 'media-film-text');
             const titleLine = makeEl('div', 'intro-title-line');
             titleLine.appendChild(makeEl('strong', '', item.title));
-            if (item.id === selectedId) {
-                titleLine.appendChild(makeEl('span', 'badge badge-live', 'Выбрано'));
+            if (selectedSet.has(item.id)) {
+                titleLine.appendChild(makeEl('span', 'badge badge-live', 'Показывается'));
             }
             filmText.appendChild(titleLine);
             if (item.originalName) {
@@ -1146,11 +1326,12 @@
             const actions = makeEl('div', 'row-actions');
             if (item.status === 'ready') {
                 actions.appendChild(
-                    makeButton(item.id === selectedId ? 'Выбрано' : 'Выбрать', {
-                        action: 'select-intro',
+                    makeButton(selectedSet.has(item.id) ? 'Скрыть' : 'Показывать', {
+                        action: 'toggle-intro',
                         id: item.id,
-                        className: item.id === selectedId ? 'btn btn-secondary btn-small' : 'btn btn-primary btn-small',
-                        disabled: item.id === selectedId
+                        className: selectedSet.has(item.id)
+                            ? 'btn btn-secondary btn-small'
+                            : 'btn btn-primary btn-small'
                     })
                 );
             }
@@ -1189,18 +1370,29 @@
         const item = (state.intros || []).find((m) => m.id === id);
         if (!item) return;
         const action = btn.dataset.action;
-        if (action === 'select-intro') {
+        if (action === 'toggle-intro') {
+            const current = Array.isArray(state.settings && state.settings.introMediaIds)
+                ? state.settings.introMediaIds.map(Number)
+                : state.settings && state.settings.introMediaId
+                  ? [Number(state.settings.introMediaId)]
+                  : [];
+            const next = current.includes(id) ? current.filter((value) => value !== id) : [...current, id];
             try {
                 const data = await api('/api/admin/settings', {
                     method: 'PATCH',
-                    body: { introMediaId: id }
+                    body: { introMediaIds: next }
                 });
                 state.settings = data.settings;
                 renderIntros();
-                showToast(`Видео перед показом: «${item.title}»`, 'success');
+                showToast(
+                    next.includes(id)
+                        ? `Заставка «${item.title}» добавлена в показ`
+                        : `Заставка «${item.title}» скрыта`,
+                    'success'
+                );
                 refreshState();
             } catch (err) {
-                await handleError(err, 'Не удалось выбрать видео');
+                await handleError(err, 'Не удалось изменить показ заставки');
             }
         } else if (action === 'retry') {
             try {
@@ -1223,7 +1415,12 @@
                 await handleError(err, 'Не удалось отменить загрузку');
             }
         } else if (action === 'delete') {
-            const isSelected = state.settings && Number(state.settings.introMediaId) === id;
+            const selectedIds = Array.isArray(state.settings && state.settings.introMediaIds)
+                ? state.settings.introMediaIds.map(Number)
+                : state.settings && state.settings.introMediaId
+                  ? [Number(state.settings.introMediaId)]
+                  : [];
+            const isSelected = selectedIds.includes(id);
             const message = isSelected
                 ? `Удалить видео «${item.title}»? Оно выбрано для показа — выбор будет снят.`
                 : `Удалить видео «${item.title}»? Файлы будут удалены с сервера.`;
@@ -1243,15 +1440,43 @@
         try {
             const data = await api('/api/admin/settings', {
                 method: 'PATCH',
-                body: { introMediaId: null }
+                body: { introMediaIds: [] }
             });
             state.settings = data.settings;
             renderIntros();
-            showToast('Показ без вступления', 'success');
+            showToast('Заставки перед показом отключены', 'success');
             refreshState();
         } catch (err) {
             await handleError(err, 'Не удалось снять выбор');
         }
+    });
+
+    async function savePreRollToggle(key, value, message) {
+        try {
+            const data = await api('/api/admin/settings', {
+                method: 'PATCH',
+                body: { [key]: value }
+            });
+            state.settings = data.settings;
+            renderIntros();
+            renderAds();
+            showToast(message, 'success');
+        } catch (err) {
+            await handleError(err, 'Не удалось сохранить настройку');
+            fillSettingsForms();
+        }
+    }
+
+    [
+        [introShuffle, 'shuffleIntros', (v) => (v ? 'Заставки будут перемешиваться при каждом запуске' : 'Заставки идут по порядку')],
+        [introOnceDay, 'introsOncePerDay', (v) => (v ? 'Заставки показываются не чаще раза в сутки' : 'Заставки снова показываются перед каждым новым показом')],
+        [adShuffle, 'shuffleAds', (v) => (v ? 'Реклама будет перемешиваться при каждом запуске' : 'Реклама идёт по порядку')],
+        [adOnceDay, 'adsOncePerDay', (v) => (v ? 'Реклама показывается не чаще раза в сутки' : 'Реклама снова показывается перед каждым новым показом')]
+    ].forEach(([input, key, message]) => {
+        if (!input) return;
+        input.addEventListener('change', () => {
+            savePreRollToggle(key, input.checked, message(input.checked));
+        });
     });
 
     // --- Реклама перед показом ---
@@ -1272,6 +1497,9 @@
 
     function renderAds() {
         if (!adsList) return;
+        const settings = state.settings || {};
+        if (adShuffle) adShuffle.checked = Boolean(settings.shuffleAds);
+        if (adOnceDay) adOnceDay.checked = Boolean(settings.adsOncePerDay);
         const items = state.ads || [];
         const selected = items.filter((item) => item.enabled && item.status === 'ready');
         adsSelectedLabel.textContent = selected.length
@@ -2084,6 +2312,7 @@
         afishaSubmit.textContent = 'Добавить в афишу';
         afishaCancelEdit.classList.add('hidden');
         afishaForm.reset();
+        pendingAfishaFile = null;
         releaseObjectUrl('afisha');
         showAfishaPreview('');
     }
@@ -2096,6 +2325,7 @@
         afishaTitle.value = item.title || '';
         afishaDescription.value = item.description || '';
         afishaImage.value = '';
+        pendingAfishaFile = null;
         releaseObjectUrl('afisha');
         showAfishaPreview(item.imageUrl, 'Картинка не загружена.');
         afishaForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -2144,8 +2374,8 @@
         }
     }
 
-    afishaImage.addEventListener('change', () => {
-        const file = afishaImage.files && afishaImage.files[0];
+    function applyAfishaFile(file) {
+        pendingAfishaFile = file || null;
         releaseObjectUrl('afisha');
         if (file) {
             afishaObjectUrl = URL.createObjectURL(file);
@@ -2154,7 +2384,15 @@
         }
         const editing = currentAfishaItem();
         showAfishaPreview(editing ? editing.imageUrl : '', editing ? 'Картинка не загружена.' : 'Картинка не выбрана.');
+    }
+
+    afishaImage.addEventListener('change', () => {
+        const file = afishaImage.files && afishaImage.files[0];
+        applyAfishaFile(file || null);
     });
+
+    enableImagePaste(afishaImage, { onFile: applyAfishaFile });
+    enableImagePaste(screeningPosterFile, { onFile: applyScreeningPosterFile });
 
     afishaCancelEdit.addEventListener('click', resetAfishaForm);
 
@@ -2186,7 +2424,7 @@
         if (afishaSubmitting) return;
         const title = afishaTitle.value.trim();
         const description = afishaDescription.value.trim();
-        const file = afishaImage.files && afishaImage.files[0];
+        const file = pendingAfishaFile || (afishaImage.files && afishaImage.files[0]) || null;
         const editIdValue = afishaId.value ? Number(afishaId.value) : null;
         if (!title) {
             showToast('Укажите название для афиши', 'error');
@@ -2237,6 +2475,7 @@
 
     function resetScreeningPosterUi() {
         screeningRemovePoster = false;
+        pendingScreeningPosterFile = null;
         screeningPosterFile.value = '';
         releaseObjectUrl('screening');
         const item = editingScreeningItem();
@@ -2249,8 +2488,8 @@
         }
     }
 
-    screeningPosterFile.addEventListener('change', () => {
-        const file = screeningPosterFile.files && screeningPosterFile.files[0];
+    function applyScreeningPosterFile(file) {
+        pendingScreeningPosterFile = file || null;
         releaseObjectUrl('screening');
         screeningRemovePoster = false;
         if (file) {
@@ -2267,10 +2506,16 @@
             showScreeningPosterPreview('', 'Своя картинка не загружена.');
             screeningPosterRemove.classList.add('hidden');
         }
+    }
+
+    screeningPosterFile.addEventListener('change', () => {
+        const file = screeningPosterFile.files && screeningPosterFile.files[0];
+        applyScreeningPosterFile(file || null);
     });
 
     screeningPosterRemove.addEventListener('click', () => {
         screeningRemovePoster = true;
+        pendingScreeningPosterFile = null;
         screeningPosterFile.value = '';
         releaseObjectUrl('screening');
         showScreeningPosterPreview('', 'Своя картинка будет удалена после сохранения.');
@@ -2278,16 +2523,50 @@
     });
 
     function fillScreeningMediaOptions() {
+        const select = screeningMedia;
+        const previous = select.value;
+        select.textContent = '';
+        const noMedia = document.createElement('option');
+        noMedia.value = '';
+        noMedia.textContent = 'Без фильма (запись в афише)';
+        select.appendChild(noMedia);
         const ready = state.media.filter((m) => m.status === 'ready');
         const editIdValue = screeningId.value ? Number(screeningId.value) : null;
         if (editIdValue) {
             const editing = state.screenings.find((s) => s.id === editIdValue);
-            if (editing && !ready.some((m) => m.id === editing.mediaId)) {
+            if (editing && editing.mediaId && !ready.some((m) => m.id === editing.mediaId)) {
                 const media = state.media.find((m) => m.id === editing.mediaId);
                 if (media) ready.push(media);
             }
         }
-        fillMediaSelect(screeningMedia, ready, 'Нет готовых фильмов');
+        for (const item of ready) {
+            const option = document.createElement('option');
+            option.value = String(item.id);
+            option.textContent = `${item.title} · ${formatDuration(item.durationSec)}`;
+            select.appendChild(option);
+        }
+        select.disabled = false;
+        if (Array.from(select.options).some((option) => option.value === previous)) {
+            select.value = previous;
+        } else if (editIdValue) {
+            const editing = state.screenings.find((s) => s.id === editIdValue);
+            select.value = editing && editing.mediaId ? String(editing.mediaId) : '';
+        } else {
+            select.value = '';
+        }
+        updateScreeningAutoState();
+    }
+
+    function updateScreeningAutoState() {
+        const hasMedia = Boolean(screeningMedia.value);
+        if (!hasMedia) {
+            screeningAuto.checked = false;
+            screeningAuto.disabled = true;
+        } else {
+            const wasDisabled = screeningAuto.disabled;
+            screeningAuto.disabled = false;
+            if (wasDisabled) screeningAuto.checked = Boolean(screeningAutoDefault);
+        }
     }
 
     function renderScreenings() {
@@ -2305,12 +2584,22 @@
             const tr = document.createElement('tr');
             const tdDate = document.createElement('td');
             tdDate.dataset.label = 'Дата и время';
-            tdDate.appendChild(makeEl('strong', '', formatDateTime(item.startsAt, tz, { year: 'numeric' })));
+            if (item.startsAt) {
+                tdDate.appendChild(makeEl('strong', '', formatDateTime(item.startsAt, tz, { year: 'numeric' })));
+            } else {
+                tdDate.appendChild(makeEl('span', 'muted small', 'Без даты'));
+            }
             const tdTitle = document.createElement('td');
             tdTitle.dataset.label = 'Фильм';
             tdTitle.appendChild(makeEl('div', '', item.title));
-            if (item.title !== item.mediaTitle) tdTitle.appendChild(makeEl('div', 'muted small', item.mediaTitle));
+            if (item.mediaTitle && item.title !== item.mediaTitle) {
+                tdTitle.appendChild(makeEl('div', 'muted small', item.mediaTitle));
+            }
+            if (!item.mediaId) {
+                tdTitle.appendChild(makeEl('div', 'muted small', 'Без фильма — запись в афише'));
+            }
             if (item.genre) tdTitle.appendChild(makeEl('div', 'muted small', item.genre));
+            if (item.description) tdTitle.appendChild(makeEl('div', 'muted small', item.description));
             if (item.hasCustomPoster) tdTitle.appendChild(makeEl('div', 'muted small', 'Своя картинка в афише'));
             const tdAuto = document.createElement('td');
             tdAuto.dataset.label = 'Автостарт';
@@ -2327,18 +2616,20 @@
             tdActions.dataset.label = 'Действия';
             const actions = makeEl('div', 'row-actions');
 
-            if (['scheduled', 'playing'].includes(item.status)) {
+            if (item.mediaId && item.startsAt && ['scheduled', 'playing'].includes(item.status)) {
                 actions.appendChild(makeButton('Следующим', { action: 'next', id: item.id }));
             }
-            if (['scheduled', 'missed'].includes(item.status)) {
+            if (item.mediaId && ['scheduled', 'missed'].includes(item.status)) {
                 actions.appendChild(makeButton('Запустить', { action: 'start', id: item.id, className: 'btn btn-primary btn-small' }));
+            }
+            if (['scheduled', 'missed'].includes(item.status)) {
                 actions.appendChild(makeButton('Отменить', { action: 'cancel', id: item.id }));
             }
             if (['scheduled', 'missed', 'cancelled'].includes(item.status)) {
                 actions.appendChild(makeButton('Изменить', { action: 'edit', id: item.id }));
                 actions.appendChild(makeButton('Удалить', { action: 'delete', id: item.id, className: 'btn btn-danger btn-small' }));
             }
-            if (item.status === 'completed') {
+            if (item.status === 'completed' || !item.mediaId || !item.startsAt) {
                 if (item.hiddenFromPublic) {
                     actions.appendChild(makeButton('Вернуть в афишу', { action: 'show', id: item.id }));
                 } else {
@@ -2639,7 +2930,13 @@
             startScreeningEdit(item);
         } else if (action === 'hide' || action === 'show') {
             const hide = action === 'hide';
-            if (!confirm(hide ? 'Убрать завершённый сеанс из афиши? Он останется в истории админки.' : 'Вернуть сеанс в афишу?')) return;
+            const isAnnouncement = !item.mediaId || !item.startsAt;
+            const hideMessage = hide
+                ? isAnnouncement
+                    ? 'Убрать запись из афиши? Она останется в админке.'
+                    : 'Убрать завершённый сеанс из афиши? Он останется в истории админки.'
+                : 'Вернуть сеанс в афишу?';
+            if (!confirm(hideMessage)) return;
             try {
                 await api(`/api/admin/screenings/${id}/visibility`, { method: 'PATCH', body: { hidden: hide } });
                 showToast(hide ? 'Сеанс убран из афиши' : 'Сеанс возвращён в афишу', 'success');
@@ -2675,51 +2972,59 @@
         screeningSubmit.textContent = 'Добавить в афишу';
         screeningCancelEdit.classList.add('hidden');
         screeningForm.reset();
-        screeningAuto.checked = true;
+        screeningMedia.value = '';
+        screeningAutoDefault = true;
+        updateScreeningAutoState();
         resetScreeningPosterUi();
         if (state) fillScreeningMediaOptions();
     }
 
     function startScreeningEdit(item) {
         screeningId.value = String(item.id);
-        screeningFormTitle.textContent = 'Редактировать сеанс';
+        screeningFormTitle.textContent = item.mediaId ? 'Редактировать сеанс' : 'Редактировать запись афиши';
         screeningSubmit.textContent = 'Сохранить изменения';
         screeningCancelEdit.classList.remove('hidden');
         fillScreeningMediaOptions();
-        screeningMedia.value = String(item.mediaId);
-        screeningStarts.value = toLocalInput(item.startsAt, state.settings.timezone);
+        screeningMedia.value = item.mediaId ? String(item.mediaId) : '';
+        screeningAutoDefault = item.mediaId ? Boolean(item.autoStart) : true;
+        screeningStarts.value = item.startsAt ? toLocalInput(item.startsAt, state.settings.timezone) : '';
         screeningTitleOverride.value = item.titleOverride || '';
         screeningGenreOverride.value = item.genreOverride || '';
+        if (screeningDescriptionOverride) {
+            screeningDescriptionOverride.value = item.descriptionOverride || item.description || '';
+        }
         screeningAuto.checked = Boolean(item.autoStart);
+        updateScreeningAutoState();
+        if (item.mediaId && screeningAuto.disabled) screeningAuto.disabled = false;
         resetScreeningPosterUi();
         screeningForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
         screeningStarts.focus();
     }
 
+    screeningMedia.addEventListener('change', updateScreeningAutoState);
     screeningCancelEdit.addEventListener('click', resetScreeningForm);
 
     screeningForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         if (screeningSubmitting) return;
         const editIdValue = screeningId.value ? Number(screeningId.value) : null;
-        const mediaId = Number(screeningMedia.value);
-        const startsAtLocal = screeningStarts.value;
-        if (!mediaId) {
-            showToast('Выберите готовый фильм', 'error');
-            return;
-        }
-        if (!startsAtLocal) {
-            showToast('Укажите дату и время сеанса', 'error');
+        const mediaId = Number(screeningMedia.value) || null;
+        const startsAtLocal = screeningStarts.value || null;
+        const titleOverride = screeningTitleOverride.value.trim();
+        if (!mediaId && !titleOverride) {
+            showToast('Укажите название для афиши или выберите фильм', 'error');
             return;
         }
         const body = {
             mediaId,
             startsAtLocal,
-            autoStart: screeningAuto.checked,
-            titleOverride: screeningTitleOverride.value.trim(),
-            genreOverride: screeningGenreOverride.value.trim()
+            autoStart: mediaId ? screeningAuto.checked : false,
+            titleOverride,
+            genreOverride: screeningGenreOverride.value.trim(),
+            descriptionOverride: screeningDescriptionOverride ? screeningDescriptionOverride.value.trim() : ''
         };
-        const posterFile = screeningPosterFile.files && screeningPosterFile.files[0];
+        const posterFile =
+            pendingScreeningPosterFile || (screeningPosterFile.files && screeningPosterFile.files[0]) || null;
         screeningSubmitting = true;
         screeningSubmit.disabled = true;
         try {
@@ -2759,7 +3064,8 @@
             if (posterFailed) {
                 if (!editIdValue && savedItem) {
                     screeningId.value = String(savedItem.id);
-                    screeningFormTitle.textContent = 'Редактировать сеанс';
+                    screeningFormTitle.textContent =
+                        savedItem.mediaId ? 'Редактировать сеанс' : 'Редактировать запись афиши';
                     screeningSubmit.textContent = 'Сохранить изменения';
                     screeningCancelEdit.classList.remove('hidden');
                     if (posterFile) screeningRemovePoster = false;
@@ -2923,6 +3229,10 @@
         chatEnabled.checked = Boolean(s.chatEnabled);
         chatSlow.value = String(s.chatSlowModeSec || 0);
         chatBanned.value = (s.bannedWords || []).join(', ');
+        if (chatBlockLinks) chatBlockLinks.checked = Boolean(s.chatBlockLinks);
+        if (chatBlockZalgo) chatBlockZalgo.checked = Boolean(s.chatBlockZalgo);
+        if (chatBlockBannedWords) chatBlockBannedWords.checked = Boolean(s.chatBlockBannedWords);
+        if (chatAntiSpam) chatAntiSpam.checked = Boolean(s.chatAntiSpam);
     }
 
     function fillSettingsForms() {
@@ -2954,6 +3264,10 @@
         if (viewerLimitInput) viewerLimitInput.value = String(Number(s.viewerLimit) || 0);
         if (ipViewerLimitInput) ipViewerLimitInput.value = String(Number(s.ipViewerLimit) || 0);
         if (externalEncodingEnabled) externalEncodingEnabled.checked = Boolean(s.externalEncodingEnabled);
+        if (introShuffle) introShuffle.checked = Boolean(s.shuffleIntros);
+        if (introOnceDay) introOnceDay.checked = Boolean(s.introsOncePerDay);
+        if (adShuffle) adShuffle.checked = Boolean(s.shuffleAds);
+        if (adOnceDay) adOnceDay.checked = Boolean(s.adsOncePerDay);
         fillChatSettingsForm();
     }
 
@@ -2970,7 +3284,11 @@
                 body: {
                     chatEnabled: chatEnabled.checked,
                     chatSlowModeSec: slow,
-                    bannedWords: chatBanned.value
+                    bannedWords: chatBanned.value,
+                    chatBlockLinks: chatBlockLinks ? chatBlockLinks.checked : true,
+                    chatBlockZalgo: chatBlockZalgo ? chatBlockZalgo.checked : true,
+                    chatBlockBannedWords: chatBlockBannedWords ? chatBlockBannedWords.checked : false,
+                    chatAntiSpam: chatAntiSpam ? chatAntiSpam.checked : true
                 }
             });
             state.settings = data.settings;
@@ -2994,6 +3312,7 @@
             const meta = makeEl('div', 'moderation-meta');
             appendNickname(meta, msg.nickname, msg.emoji);
             meta.appendChild(makeEl('span', 'muted small', formatDateTime(msg.createdAt, state.settings.timezone)));
+            if (msg.ip) meta.appendChild(makeEl('code', 'moderation-ip', msg.ip));
             const text = makeEl('div', 'moderation-text', msg.text);
             const del = makeButton('Удалить', { action: 'delete', id: msg.id, className: 'btn btn-danger btn-small' });
             row.append(meta, text, del);

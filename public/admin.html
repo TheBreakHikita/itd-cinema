@@ -7,10 +7,10 @@
     <meta name="robots" content="noindex, nofollow">
     <title>Админ-панель — ИТД Cinema</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="/style.css?v=20261223-3">
+    <link rel="stylesheet" href="/style.css?v=20261226-1">
     <script src="/config.js"></script>
-    <script src="/js/common.js?v=20261223-3" defer></script>
-    <script src="/js/admin.js?v=20261223-3" defer></script>
+    <script src="/js/common.js?v=20261226-1" defer></script>
+    <script src="/js/admin.js?v=20261226-1" defer></script>
 </head>
 <body class="admin-page">
     <header class="topbar">
@@ -49,8 +49,7 @@
         <nav class="admin-tabs" id="admin-tabs" aria-label="Разделы админки">
             <button class="tab-btn active" type="button" data-tab="live">Эфир</button>
             <button class="tab-btn" type="button" data-tab="library">Библиотека</button>
-            <button class="tab-btn" type="button" data-tab="schedule">Расписание</button>
-            <button class="tab-btn" type="button" data-tab="afisha">Афиша</button>
+            <button class="tab-btn" type="button" data-tab="schedule">Расписание и афиша</button>
             <button class="tab-btn" type="button" data-tab="chat">Чат</button>
             <button class="tab-btn" type="button" data-tab="settings">Настройки</button>
         </nav>
@@ -116,8 +115,33 @@
 
                 <div class="panel">
                     <div class="panel-head">
+                        <h2>Пользователи сайта</h2>
+                        <span id="visitors-count" class="muted small"></span>
+                    </div>
+                    <div class="form-row visitors-search-row">
+                        <label class="field">
+                            <span>Поиск по IP или нику</span>
+                            <input type="search" id="visitors-search" maxlength="100" placeholder="Например, 203.0.113.10 или Аня" autocomplete="off">
+                        </label>
+                    </div>
+                    <p class="muted small">Сохраняются все, кто когда-либо входил в зал: IP, ник и смайлик. Можно замутить или забанить даже после выхода.</p>
+                    <div class="table-wrap">
+                        <table class="data-table">
+                            <thead>
+                                <tr><th>Никнейм</th><th>IP-адрес</th><th>Последний вход</th><th>Статус</th><th>Действия</th></tr>
+                            </thead>
+                            <tbody id="visitors-list"></tbody>
+                        </table>
+                    </div>
+                    <div class="button-row visitors-more-row">
+                        <button id="visitors-more-btn" class="btn btn-secondary btn-small hidden" type="button">Показать ещё</button>
+                    </div>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-head">
                         <h2>Муты и баны по IP</h2>
-                        <span id="restrictions-count" class="muted"></span>
+                        <span id="restrictions-count" class="muted small"></span>
                     </div>
                     <div class="manual-restriction">
                         <label class="field">
@@ -250,7 +274,17 @@
                             <button id="intro-cancel-btn" class="btn btn-danger btn-small" type="button">Отменить загрузку</button>
                         </div>
                     </form>
-                    <p class="muted small">Одно общее видео для всех фильмов. Играет один раз за непрерывный показ: перед первым фильмом, когда зал свободен. Следующие фильмы подряд идут без него.</p>
+                    <p class="muted small">Можно выбрать несколько заставок: они играют после рекламы перед фильмом. Порядок — реклама → заставки → фильм.</p>
+                    <div class="form-row">
+                        <label class="checkbox-field">
+                            <input type="checkbox" id="intro-shuffle">
+                            <span>Перемешивать заставки при каждом запуске</span>
+                        </label>
+                        <label class="checkbox-field">
+                            <input type="checkbox" id="intro-once-day">
+                            <span>Показывать заставки не чаще раза в сутки</span>
+                        </label>
+                    </div>
                     <div class="table-wrap">
                         <table class="data-table media-table">
                             <thead>
@@ -280,7 +314,7 @@
                         <div class="form-row">
                             <label class="field">
                                 <span>Смайлик (необязательно)</span>
-                                <input type="text" id="ad-emoji" maxlength="32" placeholder="Например: 🎬">
+                                <input type="text" id="ad-emoji" maxlength="64" placeholder="Например: 🎬">
                             </label>
                             <label class="field">
                                 <span>Ник автора (необязательно)</span>
@@ -306,7 +340,17 @@
                             <button id="ad-cancel-btn" class="btn btn-danger btn-small" type="button">Отменить загрузку</button>
                         </div>
                     </form>
-                    <p class="muted small">Реклама показывается один раз за непрерывный показ: сначала выбранные ролики по порядку, затем заставка и фильм. Смайлик, ник и ссылка появляются в плеере в таблетке снизу по центру; ссылка открывается в новом окне.</p>
+                    <p class="muted small">Реклама показывается один раз за непрерывный показ: сначала выбранные ролики по порядку или в случайном порядке, затем заставки и фильм. Смайлик, ник и ссылка появляются в плеере в таблетке снизу по центру; ссылка открывается в новом окне.</p>
+                    <div class="form-row">
+                        <label class="checkbox-field">
+                            <input type="checkbox" id="ad-shuffle">
+                            <span>Перемешивать рекламу при каждом запуске</span>
+                        </label>
+                        <label class="checkbox-field">
+                            <input type="checkbox" id="ad-once-day">
+                            <span>Показывать рекламу не чаще раза в сутки</span>
+                        </label>
+                    </div>
                     <div class="table-wrap">
                         <table class="data-table media-table">
                             <thead>
@@ -345,14 +389,14 @@
                         <div class="form-row form-row-3">
                             <label class="field">
                                 <span>Фильм</span>
-                                <select id="screening-media" required></select>
+                                <select id="screening-media"></select>
                             </label>
                             <label class="field">
-                                <span>Дата и время сеанса</span>
-                                <input type="datetime-local" id="screening-starts" required>
+                                <span>Дата и время сеанса (необязательно)</span>
+                                <input type="datetime-local" id="screening-starts">
                             </label>
                             <label class="field">
-                                <span>Название в афише (необязательно)</span>
+                                <span>Название в афише (обязательно без фильма)</span>
                                 <input type="text" id="screening-title-override" maxlength="120" placeholder="Как в медиатеке">
                             </label>
                         </div>
@@ -366,11 +410,15 @@
                                 <span>Запускать автоматически в назначенное время, если зал свободен</span>
                             </label>
                         </div>
+                        <label class="field">
+                            <span>Описание в афише (необязательно)</span>
+                            <textarea id="screening-description-override" maxlength="2000" rows="3" placeholder="Текст для публичной афиши"></textarea>
+                        </label>
                         <div class="form-row">
                             <label class="field">
                                 <span>Своя картинка для афиши (необязательно)</span>
                                 <input type="file" id="screening-poster-file" accept="image/jpeg,image/png,image/webp">
-                                <span class="muted small">JPEG, PNG или WebP до 5 МБ. Без своей картинки показывается постер фильма из медиатеки.</span>
+                                <span class="muted small">JPEG, PNG или WebP до 5 МБ. Можно вставить картинку из буфера (Ctrl+V). Без своей картинки показывается постер фильма из медиатеки.</span>
                             </label>
                             <div class="field">
                                 <span>Текущая своя картинка</span>
@@ -486,6 +534,26 @@
                             <label class="field">
                                 <span>Запрещённые слова (по одному в строке или через запятую)</span>
                                 <textarea id="chat-banned" rows="3" placeholder="слово1, слово2"></textarea>
+                            </label>
+                        </div>
+                        <div class="form-row">
+                            <label class="checkbox-field">
+                                <input type="checkbox" id="chat-block-links">
+                                <span>Запрещать ссылки в чате</span>
+                            </label>
+                            <label class="checkbox-field">
+                                <input type="checkbox" id="chat-block-zalgo">
+                                <span>Запрещать высокие/низкие символы (Zalgo)</span>
+                            </label>
+                        </div>
+                        <div class="form-row">
+                            <label class="checkbox-field">
+                                <input type="checkbox" id="chat-block-banned-words">
+                                <span>Не публиковать сообщения с запрещёнными словами (иначе заменять на ***)</span>
+                            </label>
+                            <label class="checkbox-field">
+                                <input type="checkbox" id="chat-antispam">
+                                <span>Антиспам: повторы, капс, слишком длинные сообщения и дубли</span>
                             </label>
                         </div>
                         <div class="button-row">
@@ -658,7 +726,7 @@
             <p id="ad-edit-target" class="muted small"></p>
             <label class="field">
                 <span>Смайлик (необязательно)</span>
-                <input type="text" id="ad-edit-emoji" maxlength="32" placeholder="Например: 🎬">
+                <input type="text" id="ad-edit-emoji" maxlength="64" placeholder="Например: 🎬">
             </label>
             <label class="field">
                 <span>Ник автора (необязательно)</span>

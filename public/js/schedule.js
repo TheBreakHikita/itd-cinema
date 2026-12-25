@@ -25,7 +25,7 @@
     let settings = { siteTitle: 'ИТД Cinema', hallName: 'Большой зал', timezone: 'Europe/Moscow' };
     let scheduleItems = [];
     let queueItems = [];
-    let afishaPosters = [];
+    let afishaAnnouncements = [];
     let playbackActive = false;
     let loading = false;
 
@@ -148,9 +148,10 @@
 
         const posterWrap = document.createElement('div');
         posterWrap.className = 'afisha-card-poster';
-        if (item.imageUrl) {
+        const imageUrl = item.posterUrl || item.imageUrl;
+        if (imageUrl) {
             const img = document.createElement('img');
-            img.src = assetUrl(item.imageUrl);
+            img.src = assetUrl(imageUrl);
             img.alt = `Афиша: ${item.title}`;
             img.loading = 'lazy';
             posterWrap.appendChild(img);
@@ -167,11 +168,27 @@
         const title = document.createElement('h3');
         title.textContent = item.title;
         body.appendChild(title);
+        if (item.genre) {
+            const genre = document.createElement('p');
+            genre.className = 'movie-genre';
+            genre.textContent = item.genre;
+            body.appendChild(genre);
+        }
         if (item.description) {
             const description = document.createElement('p');
             description.className = 'muted';
             description.textContent = item.description;
             body.appendChild(description);
+        }
+        if (item.startsAt) {
+            const meta = document.createElement('div');
+            meta.className = 'movie-meta';
+            const time = document.createElement('span');
+            time.className = 'movie-time';
+            time.textContent = formatTime(item.startsAt, settings.timezone);
+            meta.appendChild(time);
+            meta.appendChild(makeMetaItem('icon-calendar', formatDateLabel(item.startsAt, settings.timezone)));
+            body.appendChild(meta);
         }
         card.appendChild(body);
         return card;
@@ -188,7 +205,7 @@
             .filter((i) => i.status === 'completed' && !i.hiddenFromPublic && now - i.startsAt < 24 * 60 * 60 * 1000)
             .sort((a, b) => b.startsAt - a.startsAt);
 
-        if (!live.length && !upcoming.length && !queueItems.length && !past.length && !afishaPosters.length) {
+        if (!live.length && !upcoming.length && !queueItems.length && !past.length && !afishaAnnouncements.length) {
             const empty = document.createElement('div');
             empty.className = 'empty-state';
             empty.textContent = 'Сеансов пока нет. Администратор скоро добавит расписание.';
@@ -196,7 +213,7 @@
             return;
         }
 
-        if (afishaPosters.length) {
+        if (afishaAnnouncements.length) {
             const section = document.createElement('section');
             section.className = 'schedule-section schedule-section-afisha';
             const heading = document.createElement('h3');
@@ -205,7 +222,7 @@
             section.appendChild(heading);
             const grid = document.createElement('div');
             grid.className = 'afisha-grid';
-            afishaPosters.forEach((item) => grid.appendChild(makeAfishaCard(item)));
+            afishaAnnouncements.forEach((item) => grid.appendChild(makeAfishaCard(item)));
             section.appendChild(grid);
             list.appendChild(section);
         }
@@ -304,7 +321,7 @@
             const data = await api('/api/public/schedule');
             scheduleItems = data.items || [];
             queueItems = data.queue || [];
-            afishaPosters = data.posters || [];
+            afishaAnnouncements = Array.isArray(data.announcements) ? data.announcements : data.posters || [];
             playbackActive = Boolean(data.playbackActive);
             if (data.timezone) settings.timezone = data.timezone;
             hideBan();

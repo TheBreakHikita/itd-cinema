@@ -89,6 +89,8 @@ function createScheduler({
                 `SELECT s.*, m.status AS media_status, m.duration_sec AS media_duration
                  FROM screenings s JOIN media m ON m.id = s.media_id
                  WHERE s.status = 'scheduled'
+                   AND s.media_id IS NOT NULL
+                   AND s.starts_at IS NOT NULL
                    AND s.auto_start = 1
                    AND s.queue_after_id IS NULL
                    AND s.queue_position IS NULL

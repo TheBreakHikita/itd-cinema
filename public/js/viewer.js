@@ -36,9 +36,17 @@
     const connBanner = $('#conn-banner');
     const roomLoading = $('#room-loading');
     const video = $('#video-player');
+    const videoStandby = $('#video-player-standby');
     const videoWrap = $('#video-wrap');
     const adPill = $('#ad-pill');
     const videoIdle = $('#video-idle');
+    const idleDefault = $('#idle-default');
+    const countdownCard = $('#countdown-card');
+    const countdownPoster = $('#countdown-poster');
+    const countdownPosterPlaceholder = $('#countdown-poster-placeholder');
+    const countdownTitle = $('#countdown-title');
+    const countdownWhen = $('#countdown-when');
+    const countdownRemaining = $('#countdown-remaining');
     const autoplayGate = $('#autoplay-gate');
     const videoLoading = $('#video-loading');
     const localPauseOverlay = $('#local-pause-overlay');
@@ -74,7 +82,26 @@
     const PLAYER_CONTROLS_HIDE_MS = 3000;
     const EMOJI_KEY = 'sync_cinema_emoji';
     const EMOJI_CATALOG = (window.ITD_EMOJI_DATA && window.ITD_EMOJI_DATA.groups) || [];
-    const KNOWN_EMOJIS = new Set((window.ITD_EMOJI_DATA && window.ITD_EMOJI_DATA.emojis) || []);
+    const EMOJI_CHARS_RE =
+        /^(?:\p{Extended_Pictographic}|\p{Emoji_Presentation}|\p{Emoji_Modifier}|\p{Emoji_Component}|[\u200D\uFE0F\uFE0E\u20E3]|[\u{1F1E6}-\u{1F1FF}]|[\u{E0020}-\u{E007F}])+$/u;
+    const EMOJI_HAS_PICTURE_RE = /[\p{Extended_Pictographic}\p{Regional_Indicator}]/u;
+    const KEYCAP_RE = /[0-9#*]\uFE0F?\u20E3/u;
+    const emojiSegmenter =
+        typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+            ? new Intl.Segmenter('ru', { granularity: 'grapheme' })
+            : null;
+
+    function isValidEmoji(value) {
+        const emoji = String(value || '').trim();
+        if (!emoji || emoji.length > 64) return false;
+        if (!EMOJI_CHARS_RE.test(emoji)) return false;
+        if (!EMOJI_HAS_PICTURE_RE.test(emoji) && !KEYCAP_RE.test(emoji)) return false;
+        const count = emojiSegmenter
+            ? Array.from(emojiSegmenter.segment(emoji)).length
+            : Array.from(emoji).length;
+        return count <= 8;
+    }
+
     const EMOJI_GROUP_ICONS = {
         'smileys-emotion': '😀',
         'people-body': '🧑',
@@ -91,7 +118,7 @@
     let playerEmoji = '';
     try {
         const storedEmoji = localStorage.getItem(EMOJI_KEY) || '';
-        if (KNOWN_EMOJIS.has(storedEmoji)) playerEmoji = storedEmoji;
+        if (isValidEmoji(storedEmoji)) playerEmoji = storedEmoji;
     } catch {
         playerEmoji = '';
     }
@@ -103,6 +130,7 @@
     let slotGranted = false;
     let entryInProgress = false;
     let lastPlayback = null;
+    let nextScreening = null;
     let settings = {
         siteTitle: 'ИТД Cinema',
         hallName: 'Большой зал',
@@ -113,6 +141,11 @@
     let desired = null;
     let currentStreamUrl = '';
     let currentMediaId = null;
+    let activeVideo = video;
+    let standbyVideoEl = videoStandby || null;
+    let pendingStreamUrl = '';
+    let pendingStreamPosterUrl = '';
+    let pendingSwapTimer = null;
     let chatErrorTimer = null;
     let gateVisible = false;
     let mutedRestriction = null;
@@ -141,6 +174,9 @@
     let volumeAdjustable = true;
     let viewportBaseHeight = 0;
     let viewportRaf = null;
+    let chatCompose = false;
+    let chatComposePinned = true;
+    let chatComposeBlurTimer = null;
 
     try {
         const storedVolumeRaw = localStorage.getItem(PLAYER_VOLUME_KEY);
@@ -171,8 +207,17 @@
     }
     const clock = createClock(socket);
 
-    video.controls = false;
-    video.disablePictureInPicture = true;
+    [video, videoStandby].filter(Boolean).forEach((item) => {
+        item.controls = false;
+        item.disablePictureInPicture = true;
+        item.playsInline = true;
+    });
+    if (videoStandby && typeof videoStandby.setAttribute === 'function') {
+        videoStandby.classList.remove('is-current');
+        videoStandby.removeAttribute('src');
+        videoStandby.muted = true;
+    }
+    if (video) video.classList.add('is-current');
 
     function colorForNickname(name) {
         const normalized = String(name || '').trim().toLocaleLowerCase('ru-RU');
@@ -205,7 +250,7 @@
 
     function selectPlayerEmoji(value) {
         const next = String(value || '').trim();
-        playerEmoji = KNOWN_EMOJIS.has(next) ? next : '';
+        playerEmoji = isValidEmoji(next) ? next : '';
         updateEmojiButton();
         persistPlayerEmoji();
     }
@@ -260,6 +305,10 @@
                     seen.add(item.e);
                     result.push(item);
                 }
+            }
+            const customEmoji = String(emojiSearchQuery || '').trim();
+            if (!result.length && isValidEmoji(customEmoji)) {
+                result.push({ e: customEmoji, l: 'Вставить этот смайлик' });
             }
             return result;
         }
@@ -324,6 +373,13 @@
         if (e.key !== 'Enter') return;
         e.preventDefault();
         clearTimeout(emojiSearchTimer);
+        const value = emojiSearch.value.trim();
+        if (isValidEmoji(value)) {
+            selectPlayerEmoji(value);
+            setEmojiPickerOpen(false);
+            nicknameInput.focus();
+            return;
+        }
         emojiSearchQuery = emojiSearch.value;
         renderEmojiGrid();
     });
@@ -371,9 +427,57 @@
         return distance <= threshold;
     }
 
+    function isTouchPrimary() {
+        return Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    }
+
+    function isMobilePortraitChat() {
+        return (
+            isTouchPrimary() &&
+            Boolean(window.matchMedia && window.matchMedia('(max-width: 820px) and (orientation: portrait)').matches)
+        );
+    }
+
     function scrollChatToBottom() {
         chatMessages.scrollTop = chatMessages.scrollHeight;
         chatNewBtn.classList.add('hidden');
+    }
+
+    function scrollChatToBottomAfterLayout() {
+        requestAnimationFrame(() => {
+            scrollChatToBottom();
+            requestAnimationFrame(scrollChatToBottom);
+        });
+    }
+
+    function setChatCompose(active, { scroll = false } = {}) {
+        const next = Boolean(active);
+        chatCompose = next;
+        document.body.classList.toggle('chat-compose', next);
+        chatComposePinned = true;
+        if (scroll) scrollChatToBottomAfterLayout();
+    }
+
+    function beginChatCompose() {
+        if (!isMobilePortraitChat()) return false;
+        if (chatComposeBlurTimer) {
+            clearTimeout(chatComposeBlurTimer);
+            chatComposeBlurTimer = null;
+        }
+        setChatCompose(true, { scroll: true });
+        return true;
+    }
+
+    function finishChatComposeIfIdle() {
+        if (!chatCompose) return;
+        if (!isMobilePortraitChat()) {
+            setChatCompose(false);
+            return;
+        }
+        if (document.activeElement === chatInput) return;
+        if (document.body.classList.contains('keyboard-open')) return;
+        const shouldScroll = chatComposePinned || isChatNearBottom();
+        setChatCompose(false, { scroll: shouldScroll });
     }
 
     // --- Мобильная клавиатура: стабильная высота и только подъём поля ввода ---
@@ -383,18 +487,21 @@
         const offsetTop = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
         if (forceBase || !viewportBaseHeight) viewportBaseHeight = height;
         const difference = viewportBaseHeight - height;
-        const touchPrimary = Boolean(
-            window.matchMedia && window.matchMedia('(pointer: coarse)').matches
-        );
+        const touchPrimary = isTouchPrimary();
         const keyboardOpen = touchPrimary && difference > 100;
         if (!keyboardOpen) viewportBaseHeight = height;
         const keyboardInset = keyboardOpen ? Math.max(0, Math.round(difference)) : 0;
-        const wasNearBottom = isChatNearBottom();
+        const wasNearBottom = isChatNearBottom() || (chatCompose && chatComposePinned);
         document.documentElement.style.setProperty('--viewport-h', `${Math.round(viewportBaseHeight)}px`);
         document.documentElement.style.setProperty('--vv-top', `${offsetTop}px`);
         document.documentElement.style.setProperty('--keyboard-inset', `${keyboardInset}px`);
         document.body.classList.toggle('keyboard-open', keyboardOpen);
-        if (wasNearBottom) scrollChatToBottom();
+        if (chatCompose && chatComposePinned) {
+            scrollChatToBottom();
+        } else if (wasNearBottom) {
+            scrollChatToBottom();
+        }
+        finishChatComposeIfIdle();
     }
 
     function scheduleViewportSync() {
@@ -445,7 +552,7 @@
         chatMessages.appendChild(buildMessageNode(msg));
         if (chatOldestId === null || Number(msg.id) < chatOldestId) chatOldestId = Number(msg.id);
         updateChatEmptyState();
-        if (forceScroll || wasNearBottom) {
+        if (forceScroll || wasNearBottom || (chatCompose && chatComposePinned)) {
             scrollChatToBottom();
         } else if (incrementUnread) {
             chatNewBtn.classList.remove('hidden');
@@ -637,11 +744,7 @@
         hideGate();
         showLoading(false);
         resetLocalPause();
-        try {
-            video.pause();
-        } catch {
-            // ignore
-        }
+        pauseAllVideos();
     }
 
     function hideBan() {
@@ -684,11 +787,7 @@
         const code = String(reason || '').toUpperCase();
         const param = code === 'IP_LIMIT' ? 'ip' : 'viewer';
         slotGranted = false;
-        try {
-            video.pause();
-        } catch {
-            // ignore
-        }
+        pauseAllVideos();
         try {
             socket.disconnect();
         } catch {
@@ -808,6 +907,51 @@
         videoLoading.classList.toggle('hidden', !show || localPaused);
     }
 
+    function desiredStreamUrl() {
+        return desired && desired.active && desired.media && desired.media.streamUrl
+            ? assetUrl(desired.media.streamUrl)
+            : '';
+    }
+
+    function isStaleActiveSource() {
+        return Boolean(pendingStreamUrl && activeVideo.dataset.sourceUrl !== pendingStreamUrl);
+    }
+
+    function allVideos() {
+        return [video, videoStandby].filter(Boolean);
+    }
+
+    function pauseAllVideos() {
+        for (const item of allVideos()) {
+            if (!item.paused) {
+                try {
+                    item.pause();
+                } catch {
+                    // ignore
+                }
+            }
+        }
+    }
+
+    function clearVideoElement(item) {
+        if (!item) return;
+        try {
+            item.pause();
+        } catch {
+            // ignore
+        }
+        item.removeAttribute('src');
+        item.removeAttribute('data-source-url');
+        item.removeAttribute('data-mode');
+        item.poster = '';
+        try {
+            item.load();
+        } catch {
+            // ignore
+        }
+        item.classList.remove('is-current');
+    }
+
     // --- Плеер: громкость и панель управления ---
     function persistAudioSettings() {
         try {
@@ -836,14 +980,16 @@
     }
 
     function applyAudioSettings() {
-        if (volumeAdjustable) {
-            try {
-                video.volume = playerVolumeValue;
-            } catch {
-                volumeAdjustable = false;
+        for (const item of allVideos()) {
+            if (volumeAdjustable) {
+                try {
+                    item.volume = playerVolumeValue;
+                } catch {
+                    volumeAdjustable = false;
+                }
             }
+            item.muted = item === activeVideo ? effectiveMuted() : true;
         }
-        video.muted = effectiveMuted();
         updateVolumeUi();
     }
 
@@ -887,7 +1033,7 @@
     }
 
     function shouldAutoHideControls() {
-        if (!isPlaybackActive() || localPaused || !desired || !desired.isPlaying || video.paused) return false;
+        if (!isPlaybackActive() || localPaused || !desired || !desired.isPlaying || (!isStaleActiveSource() && activeVideo.paused)) return false;
         if (controlsPointerDown) return false;
         if (isKeyboardFocusInsideControls()) return false;
         return true;
@@ -917,7 +1063,7 @@
             videoWrap.classList.remove('controls-visible');
             clearControlsHideTimer();
         }
-        const paused = localPaused || !active || !desired || !desired.isPlaying || video.paused;
+        const paused = localPaused || !active || !desired || !desired.isPlaying || (!isStaleActiveSource() && activeVideo.paused);
         playerControls.dataset.paused = String(Boolean(paused));
         const canToggle = active && Boolean(desired && desired.isPlaying);
         playPauseBtn.disabled = !canToggle && !localPaused;
@@ -947,7 +1093,7 @@
         showLoading(false);
         localPauseOverlay.classList.remove('hidden');
         try {
-            video.pause();
+            activeVideo.pause();
         } catch {
             // ignore
         }
@@ -962,7 +1108,7 @@
         updatePlayerControls();
         if (desired && desired.active && desired.isPlaying) {
             syncNow(true);
-            if (video.paused) tryPlay();
+            if (activeVideo.paused) tryPlay();
         }
         showPlayerControls();
     }
@@ -979,7 +1125,8 @@
 
     function tryPlay() {
         if (!slotGranted || localPaused || !desired || !desired.active || !desired.isPlaying) return;
-        const promise = video.play();
+        if (isStaleActiveSource()) return;
+        const promise = activeVideo.play();
         if (promise && typeof promise.catch === 'function') {
             promise.catch(() => {
                 if (!localPaused && desired && desired.active && desired.isPlaying) showGate();
@@ -996,9 +1143,9 @@
         if (localPaused) {
             hideGate();
             showLoading(false);
-            if (!video.paused) {
+            if (!activeVideo.paused) {
                 try {
-                    video.pause();
+                    activeVideo.pause();
                 } catch {
                     // ignore
                 }
@@ -1006,35 +1153,40 @@
             updatePlayerControls();
             return;
         }
-        if (video.readyState < 1 || !video.currentSrc) {
+        if (isStaleActiveSource()) {
+            if (desired.isPlaying) showLoading(true);
+            updatePlayerControls();
+            return;
+        }
+        if (activeVideo.readyState < 1 || !activeVideo.currentSrc) {
             if (desired.isPlaying) showLoading(true);
             return;
         }
         const target = computeTarget(desired);
-        const diff = video.currentTime - target;
+        const diff = activeVideo.currentTime - target;
 
         if (desired.isPlaying) {
             const threshold = force ? 0.5 : 1.0;
-            if (Math.abs(diff) > threshold && !video.seeking) {
+            if (Math.abs(diff) > threshold && !activeVideo.seeking) {
                 try {
-                    video.currentTime = target;
+                    activeVideo.currentTime = target;
                 } catch {
                     // ignore
                 }
             }
-            if (video.paused) tryPlay();
-            showLoading(video.readyState < 3 || video.seeking);
+            if (activeVideo.paused) tryPlay();
+            showLoading(activeVideo.readyState < 3 || activeVideo.seeking);
         } else {
             hideGate();
-            if (!video.paused) video.pause();
-            if (Math.abs(diff) > 0.35 && !video.seeking) {
+            if (!activeVideo.paused) activeVideo.pause();
+            if (Math.abs(diff) > 0.35 && !activeVideo.seeking) {
                 try {
-                    video.currentTime = target;
+                    activeVideo.currentTime = target;
                 } catch {
                     // ignore
                 }
             }
-            showLoading(video.readyState < 2);
+            showLoading(activeVideo.readyState < 2);
         }
         updatePlayerControls();
     }
@@ -1154,22 +1306,314 @@
         adPill.classList.remove('hidden');
     }
 
-    function applyPlayback(state, { immediate = true } = {}) {
-        desired = state;
-        if (!state || !state.active) {
-            resetLocalPause();
-            currentMediaId = null;
+    const COUNTDOWN_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+    function pad2(value) {
+        return String(Math.max(0, Math.floor(value))).padStart(2, '0');
+    }
+
+    function formatCountdown(remainingMs) {
+        const total = Math.max(0, Math.floor(Number(remainingMs) / 1000));
+        const hours = Math.floor(total / 3600);
+        const minutes = Math.floor((total % 3600) / 60);
+        const seconds = total % 60;
+        return `${hours}:${pad2(minutes)}:${pad2(seconds)}`;
+    }
+
+    function timezoneDateKey(ms) {
+        const timeZone = settings.timezone || 'Europe/Moscow';
+        try {
+            return new Intl.DateTimeFormat('sv-SE', {
+                timeZone,
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit'
+            }).format(new Date(Number(ms)));
+        } catch {
+            return new Intl.DateTimeFormat('sv-SE', {
+                timeZone: 'UTC',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit'
+            }).format(new Date(Number(ms)));
+        }
+    }
+
+    function timezoneShortLabel() {
+        const timeZone = settings.timezone || 'Europe/Moscow';
+        try {
+            const parts = new Intl.DateTimeFormat('ru-RU', {
+                timeZone,
+                timeZoneName: 'short'
+            }).formatToParts(new Date());
+            const part = parts.find((item) => item.type === 'timeZoneName');
+            return part ? part.value.toLocaleLowerCase('ru-RU').replace(/\./g, '').trim() : '';
+        } catch {
+            return '';
+        }
+    }
+
+    function formatCountdownWhen(targetMs, nowMs) {
+        const timeZone = settings.timezone || 'Europe/Moscow';
+        const targetKey = timezoneDateKey(targetMs);
+        const todayKey = timezoneDateKey(nowMs);
+        const tomorrowKey = timezoneDateKey(nowMs + 24 * 60 * 60 * 1000);
+        let dayLabel;
+        if (targetKey === todayKey) dayLabel = 'Сегодня';
+        else if (targetKey === tomorrowKey) dayLabel = 'Завтра';
+        else {
+            try {
+                dayLabel = new Intl.DateTimeFormat('ru-RU', {
+                    timeZone,
+                    day: 'numeric',
+                    month: 'long'
+                }).format(new Date(targetMs));
+            } catch {
+                dayLabel = new Intl.DateTimeFormat('ru-RU', {
+                    timeZone: 'UTC',
+                    day: 'numeric',
+                    month: 'long'
+                }).format(new Date(targetMs));
+            }
+        }
+        let timeLabel;
+        try {
+            timeLabel = new Intl.DateTimeFormat('ru-RU', {
+                timeZone,
+                hour: '2-digit',
+                minute: '2-digit'
+            }).format(new Date(targetMs));
+        } catch {
+            timeLabel = new Intl.DateTimeFormat('ru-RU', {
+                timeZone: 'UTC',
+                hour: '2-digit',
+                minute: '2-digit'
+            }).format(new Date(targetMs));
+        }
+        const zone = timezoneShortLabel();
+        return `${dayLabel} в ${timeLabel}${zone ? ` ${zone}` : ''}`;
+    }
+
+    function updateCountdownUi() {
+        if (!countdownCard || !videoIdle) return;
+        const active = isPlaybackActive();
+        const next = nextScreening;
+        const now = clock.now();
+        const startsAt = next ? Number(next.startsAt) : NaN;
+        const remaining = Number.isFinite(startsAt) ? startsAt - now : null;
+        const show = Boolean(
+            !active &&
+                next &&
+                remaining !== null &&
+                remaining <= COUNTDOWN_WINDOW_MS &&
+                remaining >= -12 * 60 * 60 * 1000
+        );
+        if (idleDefault) idleDefault.classList.toggle('hidden', show);
+        countdownCard.classList.toggle('hidden', !show);
+        if (!show) return;
+        if (countdownTitle) countdownTitle.textContent = next.title || 'Сеанс';
+        if (countdownWhen) {
+            if (remaining <= 0) {
+                countdownWhen.textContent = next.autoStart ? 'Начинаем показ…' : 'Ожидайте начало сеанса';
+            } else {
+                countdownWhen.textContent = formatCountdownWhen(startsAt, now);
+            }
+        }
+        if (countdownRemaining) countdownRemaining.textContent = `До начала: ${formatCountdown(remaining)}`;
+        if (next.posterUrl && countdownPoster) {
+            const source = assetUrl(next.posterUrl);
+            if (countdownPoster.getAttribute('src') !== source) countdownPoster.src = source;
+            countdownPoster.classList.remove('hidden');
+            if (countdownPosterPlaceholder) countdownPosterPlaceholder.classList.add('hidden');
+        } else if (countdownPoster) {
+            countdownPoster.removeAttribute('src');
+            countdownPoster.classList.add('hidden');
+            if (countdownPosterPlaceholder) countdownPosterPlaceholder.classList.remove('hidden');
+        }
+    }
+
+    async function refreshNextScreening() {
+        try {
+            const data = await api('/api/public/next-screening');
+            nextScreening = data && data.nextScreening ? data.nextScreening : null;
+            updateCountdownUi();
+        } catch {
+            // сетевые ошибки не мешают показу
+        }
+    }
+
+    function swapVideoElements() {
+        const old = activeVideo;
+        activeVideo = standbyVideoEl;
+        standbyVideoEl = old;
+        if (activeVideo) activeVideo.classList.add('is-current');
+        if (standbyVideoEl) standbyVideoEl.classList.remove('is-current');
+    }
+
+    function loadIntoStandby(url, posterUrl, mode) {
+        if (!standbyVideoEl) return false;
+        standbyVideoEl.dataset.sourceUrl = url;
+        standbyVideoEl.dataset.mode = mode;
+        standbyVideoEl.poster = posterUrl || '';
+        standbyVideoEl.muted = true;
+        try {
+            standbyVideoEl.src = url;
+            standbyVideoEl.load();
+        } catch {
+            return false;
+        }
+        return true;
+    }
+
+    function preloadNextSource(next) {
+        if (!standbyVideoEl || !next || !next.streamUrl || pendingStreamUrl) return;
+        const nextUrl = assetUrl(next.streamUrl);
+        if (!nextUrl) return;
+        if (nextUrl === desiredStreamUrl() || nextUrl === currentStreamUrl) return;
+        if (standbyVideoEl.dataset.sourceUrl === nextUrl) return;
+        if (standbyVideoEl.dataset.mode === 'pending') return;
+        loadIntoStandby(nextUrl, assetUrl(next.posterUrl) || '', 'preload');
+    }
+
+    function commitStandbySwap(expectedUrl) {
+        if (!standbyVideoEl || !desired || !desired.active) return;
+        const url = expectedUrl || pendingStreamUrl;
+        if (!url || standbyVideoEl.dataset.sourceUrl !== url) return;
+        if (standbyVideoEl.readyState < 2) return;
+        const target = computeTarget(desired);
+        try {
+            if (Math.abs(standbyVideoEl.currentTime - target) > 0.35) {
+                standbyVideoEl.currentTime = target;
+            }
+        } catch {
+            // ignore
+        }
+        standbyVideoEl.dataset.mode = 'active';
+        const oldActive = activeVideo;
+        swapVideoElements();
+        applyAudioSettings();
+        videoWrap.style.backgroundImage = '';
+        pendingStreamUrl = '';
+        pendingStreamPosterUrl = '';
+        currentStreamUrl = url;
+        currentMediaId = desired.mediaId;
+        showLoading(false);
+        if (desired.isPlaying && !localPaused) {
             hideGate();
-            showLoading(false);
-            renderAdPill(null, false);
-            videoWrap.classList.remove('is-active');
-            if (!video.paused) {
+            const promise = activeVideo.play();
+            if (promise && typeof promise.catch === 'function') {
+                promise.catch(() => {
+                    if (!localPaused && desired && desired.active && desired.isPlaying) showGate();
+                });
+            }
+        } else {
+            hideGate();
+            try {
+                activeVideo.pause();
+            } catch {
+                // ignore
+            }
+        }
+        updatePlayerControls();
+        clearTimeout(pendingSwapTimer);
+        pendingSwapTimer = setTimeout(() => {
+            pendingSwapTimer = null;
+            if (oldActive && oldActive !== activeVideo) {
                 try {
-                    video.pause();
+                    oldActive.pause();
+                } catch {
+                    // ignore
+                }
+                oldActive.removeAttribute('src');
+                oldActive.removeAttribute('data-source-url');
+                oldActive.removeAttribute('data-mode');
+                oldActive.poster = '';
+                try {
+                    oldActive.load();
                 } catch {
                     // ignore
                 }
             }
+            if (desired && desired.active && desired.next) preloadNextSource(desired.next);
+        }, 180);
+    }
+
+    function prepareStream(url, posterUrl) {
+        if (!standbyVideoEl) {
+            pendingStreamUrl = '';
+            currentStreamUrl = url;
+            currentMediaId = desired ? desired.mediaId : null;
+            activeVideo.dataset.sourceUrl = url;
+            activeVideo.dataset.mode = 'active';
+            activeVideo.poster = posterUrl || '';
+            activeVideo.src = url;
+            try {
+                activeVideo.load();
+            } catch {
+                // ignore
+            }
+            showLoading(true);
+            return;
+        }
+        if (pendingStreamUrl === url) {
+            if (standbyVideoEl.dataset.sourceUrl === url && standbyVideoEl.readyState >= 2) {
+                commitStandbySwap(url);
+            } else {
+                standbyVideoEl.dataset.mode = 'pending';
+                standbyVideoEl.muted = true;
+                showLoading(true);
+            }
+            return;
+        }
+        pendingStreamUrl = url;
+        pendingStreamPosterUrl = posterUrl || '';
+        if (standbyVideoEl.dataset.sourceUrl === url) {
+            standbyVideoEl.dataset.mode = 'pending';
+            standbyVideoEl.muted = true;
+            if (standbyVideoEl.readyState >= 2) {
+                commitStandbySwap(url);
+            } else {
+                showLoading(true);
+            }
+            return;
+        }
+        if (!activeVideo.dataset.sourceUrl || activeVideo.readyState < 1) {
+            videoWrap.style.backgroundImage = posterUrl ? `url("${posterUrl.replace(/"/g, '\\"')}")` : '';
+            videoWrap.style.backgroundSize = 'contain';
+            videoWrap.style.backgroundPosition = 'center';
+            videoWrap.style.backgroundRepeat = 'no-repeat';
+        }
+        loadIntoStandby(url, posterUrl, 'pending');
+        showLoading(true);
+    }
+
+    function resetPlaybackVideos() {
+        clearTimeout(pendingSwapTimer);
+        pendingSwapTimer = null;
+        pendingStreamUrl = '';
+        pendingStreamPosterUrl = '';
+        currentStreamUrl = '';
+        currentMediaId = null;
+        videoWrap.style.backgroundImage = '';
+        for (const item of allVideos()) clearVideoElement(item);
+        activeVideo = video;
+        standbyVideoEl = videoStandby || null;
+        if (activeVideo) activeVideo.classList.add('is-current');
+        if (standbyVideoEl) {
+            standbyVideoEl.classList.remove('is-current');
+            standbyVideoEl.muted = true;
+        }
+    }
+
+    function applyPlayback(state, { immediate = true } = {}) {
+        desired = state;
+        if (!state || !state.active) {
+            resetLocalPause();
+            hideGate();
+            showLoading(false);
+            renderAdPill(null, false);
+            videoWrap.classList.remove('is-active');
+            resetPlaybackVideos();
             if (isFullscreenActive()) exitFullscreen();
             videoIdle.classList.remove('hidden');
             nowTitle.textContent = 'Показ не идёт';
@@ -1177,6 +1621,8 @@
             nowStatus.textContent = 'Свободно';
             nowStatus.className = 'badge badge-idle';
             updatePlayerControls();
+            updateCountdownUi();
+            refreshNextScreening();
             return;
         }
 
@@ -1207,25 +1653,22 @@
         nowStatus.className = `badge ${state.isPlaying ? 'badge-live' : 'badge-paused'}`;
 
         const sameMedia = currentMediaId !== null && currentMediaId === state.mediaId;
-        if (media.streamUrl && media.streamUrl !== currentStreamUrl) {
+        const resolvedUrl = media.streamUrl ? assetUrl(media.streamUrl) : '';
+        if (resolvedUrl && resolvedUrl !== currentStreamUrl) {
             if (!sameMedia) resetLocalPause();
-            currentStreamUrl = media.streamUrl;
-            currentMediaId = state.mediaId;
             hideGate();
-            video.pause();
-            video.poster = assetUrl(media.posterUrl) || '';
-            video.src = assetUrl(media.streamUrl);
-            video.load();
-            showLoading(true);
-        } else {
+            prepareStream(resolvedUrl, assetUrl(media.posterUrl) || '');
+        } else if (resolvedUrl) {
             currentMediaId = state.mediaId;
-            if (media.posterUrl && video.poster !== assetUrl(media.posterUrl) && video.readyState < 1) {
-                video.poster = assetUrl(media.posterUrl);
+            if (media.posterUrl && activeVideo.poster !== assetUrl(media.posterUrl) && activeVideo.readyState < 1) {
+                activeVideo.poster = assetUrl(media.posterUrl);
             }
+            if (state.next) preloadNextSource(state.next);
         }
         if (!state.isPlaying) hideGate();
         updatePlayerControls();
         showPlayerControls();
+        updateCountdownUi();
         if (immediate) syncNow(true);
     }
 
@@ -1247,7 +1690,9 @@
                 { notify: false, serverTimeMs: Number(data.serverTimeMs) || Date.now() }
             );
             lastPlayback = data.playback || null;
+            nextScreening = data.nextScreening || null;
             if (slotGranted) applyPlayback(lastPlayback);
+            else updateCountdownUi();
             renderChatMessages(data.chat ? data.chat.messages : [], Boolean(data.chat && data.chat.hasMore));
             setChatStatus(Boolean(data.chat && data.chat.enabled), Number(data.chat && data.chat.slowModeSec) || 0);
             roomLoading.classList.add('hidden');
@@ -1265,44 +1710,85 @@
     }
 
     // --- События видео и плеера ---
-    video.addEventListener('loadedmetadata', () => {
-        applyAudioSettings();
-        syncNow(true);
-    });
-    video.addEventListener('canplay', () => {
-        showLoading(false);
-        syncNow(false);
-    });
-    video.addEventListener('playing', () => {
-        hideGate();
-        showLoading(false);
-        updatePlayerControls();
-        showPlayerControls();
-    });
-    video.addEventListener('play', () => {
-        updatePlayerControls();
-        showPlayerControls();
-    });
-    video.addEventListener('waiting', () => {
-        if (desired && desired.active && desired.isPlaying && !localPaused) showLoading(true);
-    });
-    video.addEventListener('seeked', () => syncNow(false));
-    video.addEventListener('pause', () => {
-        updatePlayerControls();
-        if (localPaused) return;
-        if (slotGranted && desired && desired.active && desired.isPlaying && !video.ended && !gateVisible) {
-            setTimeout(() => {
-                if (!localPaused && desired && desired.active && desired.isPlaying && video.paused) tryPlay();
-            }, 250);
-        }
-    });
-    video.addEventListener('error', () => {
-        if (desired && desired.active) {
+    function bindVideoEvents(item) {
+        if (!item) return;
+        const handleReady = () => {
+            applyAudioSettings();
+            if (item === standbyVideoEl) {
+                const url = item.dataset.sourceUrl;
+                if (url && url === pendingStreamUrl && desired && desired.active && desiredStreamUrl() === url) {
+                    commitStandbySwap(url);
+                }
+                return;
+            }
+            if (item === activeVideo) syncNow(true);
+        };
+        item.addEventListener('loadedmetadata', handleReady);
+        item.addEventListener('loadeddata', handleReady);
+        item.addEventListener('canplay', () => {
+            if (item === standbyVideoEl) {
+                handleReady();
+                return;
+            }
+            if (item !== activeVideo) return;
             showLoading(false);
+            syncNow(false);
+        });
+        item.addEventListener('playing', () => {
+            if (item !== activeVideo) return;
             hideGate();
-            showToast('Не удалось загрузить видео. Попробуйте обновить страницу.', 'error');
-        }
-    });
+            showLoading(false);
+            updatePlayerControls();
+            showPlayerControls();
+        });
+        item.addEventListener('play', () => {
+            if (item !== activeVideo) return;
+            updatePlayerControls();
+            showPlayerControls();
+        });
+        item.addEventListener('waiting', () => {
+            if (item !== activeVideo) return;
+            if (desired && desired.active && desired.isPlaying && !localPaused) showLoading(true);
+        });
+        item.addEventListener('seeked', () => {
+            if (item === activeVideo) syncNow(false);
+        });
+        item.addEventListener('pause', () => {
+            if (item !== activeVideo) return;
+            updatePlayerControls();
+            if (localPaused) return;
+            if (isStaleActiveSource()) return;
+            if (slotGranted && desired && desired.active && desired.isPlaying && !item.ended && !gateVisible) {
+                setTimeout(() => {
+                    if (!localPaused && desired && desired.active && desired.isPlaying && activeVideo.paused) tryPlay();
+                }, 250);
+            }
+        });
+        item.addEventListener('error', () => {
+            if (item === standbyVideoEl) {
+                if (item.dataset.mode === 'preload') {
+                    item.removeAttribute('data-source-url');
+                    item.removeAttribute('data-mode');
+                    item.removeAttribute('src');
+                    return;
+                }
+                if (pendingStreamUrl && desired && desired.active) {
+                    pendingStreamUrl = '';
+                    showLoading(false);
+                    hideGate();
+                    showToast('Не удалось загрузить видео. Попробуйте обновить страницу.', 'error');
+                }
+                return;
+            }
+            if (item === activeVideo && desired && desired.active) {
+                showLoading(false);
+                hideGate();
+                showToast('Не удалось загрузить видео. Попробуйте обновить страницу.', 'error');
+            }
+        });
+    }
+
+    allVideos().forEach(bindVideoEvents);
 
     autoplayGate.addEventListener('click', () => {
         if (localPaused) return;
@@ -1414,28 +1900,56 @@
     chatNewBtn.addEventListener('click', scrollChatToBottom);
 
     chatMessages.addEventListener('scroll', () => {
-        if (isChatNearBottom()) chatNewBtn.classList.add('hidden');
+        const nearBottom = isChatNearBottom();
+        if (nearBottom) chatNewBtn.classList.add('hidden');
+        if (chatCompose) chatComposePinned = nearBottom;
         if (chatMessages.scrollTop <= 80) loadOlderMessages();
     });
 
+    chatInput.addEventListener('pointerdown', () => {
+        if (!isMobilePortraitChat()) return;
+        chatComposePinned = true;
+        if (chatCompose) scrollChatToBottomAfterLayout();
+    });
+
     chatInput.addEventListener('focus', () => {
-        if (isChatNearBottom()) scrollChatToBottom();
+        const composed = beginChatCompose();
+        if (!composed && isChatNearBottom()) scrollChatToBottom();
         scheduleViewportSync();
         setTimeout(scheduleViewportSync, 320);
     });
     chatInput.addEventListener('blur', () => {
         scheduleViewportSync();
         setTimeout(scheduleViewportSync, 320);
+        if (!chatCompose) return;
+        if (chatComposeBlurTimer) clearTimeout(chatComposeBlurTimer);
+        chatComposeBlurTimer = setTimeout(() => {
+            chatComposeBlurTimer = null;
+            finishChatComposeIfIdle();
+        }, 450);
     });
+
+    function keepChatInputFocusOnSend(e) {
+        if (!isTouchPrimary()) return;
+        if (e.type === 'pointerdown' && e.pointerType && e.pointerType !== 'touch' && e.pointerType !== 'pen') {
+            return;
+        }
+        e.preventDefault();
+    }
+    sendBtn.addEventListener('pointerdown', keepChatInputFocusOnSend);
+    sendBtn.addEventListener('mousedown', keepChatInputFocusOnSend);
 
     chatForm.addEventListener('submit', (e) => {
         e.preventDefault();
-        const text = chatInput.value.trim();
+        const submittedValue = chatInput.value;
+        const text = submittedValue.trim();
         if (!text) return;
         if (!socket.connected) {
             showChatError('Нет соединения с сервером');
             return;
         }
+        const touchDevice = isTouchPrimary();
+        if (touchDevice) chatInput.blur();
         socket.timeout(6000).emit('chat:send', { text }, (err, res) => {
             if (err) {
                 showChatError('Сервер не ответил. Попробуйте ещё раз.');
@@ -1452,8 +1966,8 @@
                 showChatError((res && res.error) || 'Не удалось отправить сообщение');
                 return;
             }
-            chatInput.value = '';
-            chatInput.focus();
+            if (chatInput.value === submittedValue) chatInput.value = '';
+            if (!touchDevice) chatInput.focus();
             scrollChatToBottom();
         });
     });
@@ -1475,13 +1989,7 @@
         joined = false;
         slotGranted = false;
         entryInProgress = false;
-        if (!video.paused) {
-            try {
-                video.pause();
-            } catch {
-                // ignore
-            }
-        }
+        pauseAllVideos();
         hideGate();
         showLoading(false);
         if (!banActive) connBanner.classList.remove('hidden');
@@ -1507,6 +2015,11 @@
 
     socket.on('settings:updated', (next) => {
         applySettings(next || {});
+        updateCountdownUi();
+    });
+
+    socket.on('schedule:changed', () => {
+        refreshNextScreening();
     });
 
     socket.on('chat:status', (status) => {
@@ -1561,8 +2074,12 @@
         if (socket.connected) clock.sync().then(() => syncNow(true));
     }, 30000);
 
+    setInterval(() => updateCountdownUi(), 1000);
+
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) {
+            updateCountdownUi();
+            refreshNextScreening();
             syncNow(true);
             if (socket.connected) clock.sync().then(() => syncNow(true));
         }
@@ -1598,7 +2115,9 @@
                 { notify: false, serverTimeMs: Number(data.serverTimeMs) || Date.now() }
             );
             lastPlayback = data.playback || null;
+            nextScreening = data.nextScreening || null;
             if (slotGranted) applyPlayback(lastPlayback);
+            else updateCountdownUi();
             renderChatMessages(data.chat ? data.chat.messages : [], Boolean(data.chat && data.chat.hasMore));
             setChatStatus(Boolean(data.chat && data.chat.enabled), Number(data.chat && data.chat.slowModeSec) || 0);
             if (!hasSavedNickname || slotGranted) roomLoading.classList.add('hidden');

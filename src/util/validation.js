@@ -2,7 +2,7 @@
 const net = require('net');
 const { isValidTimezone, LOCAL_DATETIME_RE } = require('./time');
 const { normalizeIp } = require('../ip');
-const { isKnownEmoji } = require('../emojis');
+const { isValidEmoji } = require('../emojis');
 
 const emptyToNull = (value) => {
     if (typeof value === 'string') {
@@ -40,7 +40,7 @@ const adEmojiField = z.preprocess(
         const emoji = String(value).trim();
         return emoji === '' ? null : emoji;
     },
-    z.string().max(32).refine(isKnownEmoji, 'Неизвестный смайлик').nullable().optional()
+    z.string().max(64).refine(isValidEmoji, 'Некорректный смайлик').nullable().optional()
 );
 
 const adLinkField = z.preprocess(
@@ -120,12 +120,36 @@ const youtubeSchema = z.object({
     description: optionalText(2000)
 });
 
+const nullablePositiveInt = z.preprocess(
+    (value) => {
+        if (value === undefined) return undefined;
+        if (value === null || value === '') return null;
+        return value;
+    },
+    z.union([z.coerce.number().int().positive(), z.null()]).optional()
+);
+
+const nullableLocalDateTime = z.preprocess(
+    (value) => {
+        if (value === undefined) return undefined;
+        if (value === null) return null;
+        const text = String(value).trim();
+        return text === '' ? null : text;
+    },
+    z
+        .string()
+        .regex(LOCAL_DATETIME_RE, 'Укажите дату и время в формате YYYY-MM-DDTHH:mm')
+        .nullable()
+        .optional()
+);
+
 const screeningBase = {
-    mediaId: z.coerce.number().int().positive(),
-    startsAtLocal: z.string().regex(LOCAL_DATETIME_RE, 'Укажите дату и время в формате YYYY-MM-DDTHH:mm'),
+    mediaId: nullablePositiveInt,
+    startsAtLocal: nullableLocalDateTime,
     autoStart: booleanField.optional(),
     titleOverride: optionalText(120),
-    genreOverride: optionalText(60)
+    genreOverride: optionalText(60),
+    descriptionOverride: optionalText(2000)
 };
 
 const afishaPosterCreateSchema = z.object({
@@ -140,15 +164,18 @@ const afishaPosterPatchSchema = z.object({
 
 const screeningCreateSchema = z.object({
     ...screeningBase,
+    mediaId: nullablePositiveInt,
+    startsAtLocal: nullableLocalDateTime,
     autoStart: booleanField.optional().default(true)
 });
 
 const screeningPatchSchema = z.object({
-    mediaId: z.coerce.number().int().positive().optional(),
-    startsAtLocal: z.string().regex(LOCAL_DATETIME_RE, 'Укажите дату и время в формате YYYY-MM-DDTHH:mm').optional(),
+    mediaId: nullablePositiveInt,
+    startsAtLocal: nullableLocalDateTime,
     autoStart: booleanField.optional(),
     titleOverride: optionalText(120),
     genreOverride: optionalText(60),
+    descriptionOverride: optionalText(2000),
     status: z.enum(['scheduled', 'cancelled']).optional()
 });
 
@@ -173,11 +200,24 @@ const settingsPatchSchema = z.object({
     ipViewerLimit: z.coerce.number().int().min(0).max(1000).optional(),
     chatEnabled: booleanField.optional(),
     chatSlowModeSec: z.coerce.number().int().min(0).max(300).optional(),
+    chatBlockLinks: booleanField.optional(),
+    chatBlockZalgo: booleanField.optional(),
+    chatBlockBannedWords: booleanField.optional(),
+    chatAntiSpam: booleanField.optional(),
     externalEncodingEnabled: booleanField.optional(),
     introMediaId: z.preprocess(
         (value) => (value === undefined ? undefined : value === null || value === '' ? null : value),
         z.union([z.coerce.number().int().positive(), z.null()]).optional()
     ),
+    introMediaIds: z
+        .preprocess(
+            (value) => (value === undefined ? undefined : value === null ? [] : value),
+            z.array(z.coerce.number().int().positive()).max(500).optional()
+        ),
+    shuffleAds: booleanField.optional(),
+    shuffleIntros: booleanField.optional(),
+    adsOncePerDay: booleanField.optional(),
+    introsOncePerDay: booleanField.optional(),
     bannedWords: z.preprocess((value) => {
         if (typeof value === 'string') {
             return value
@@ -210,7 +250,7 @@ const registerSchema = z.object({
             if (value === undefined || value === null) return null;
             const emoji = String(value).trim();
             return emoji === '' ? null : emoji;
-        }, z.string().max(32).refine(isKnownEmoji, 'Неизвестный смайлик').nullable())
+        }, z.string().max(64).refine(isValidEmoji, 'Некорректный смайлик').nullable())
         .optional()
 });
 

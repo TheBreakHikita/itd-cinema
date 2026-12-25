@@ -18,14 +18,52 @@ function capitalize(text) {
     return value.charAt(0).toLocaleUpperCase('ru-RU') + value.slice(1);
 }
 
+function emojiFromHexcode(hexcode) {
+    const parts = String(hexcode || '')
+        .split('-')
+        .map((part) => part.trim())
+        .filter((part) => /^[0-9a-f]+$/i.test(part))
+        .map((part) => parseInt(part, 16));
+    if (!parts.length || parts.some((code) => !Number.isFinite(code))) return '';
+    try {
+        return String.fromCodePoint(...parts);
+    } catch {
+        return '';
+    }
+}
+
+function normalizeLabel(label, fallback) {
+    const value = String(label || '').trim();
+    return value || fallback;
+}
+
 const groups = [];
 const groupMap = new Map();
 const emojiSet = new Set();
 
+function addEmoji(bucket, candidate, baseLabel, tags, sortOrder) {
+    const emoji = String((candidate && candidate.emoji) || emojiFromHexcode(candidate && candidate.hexcode) || '').trim();
+    if (!emoji || emojiSet.has(emoji)) return;
+    emojiSet.add(emoji);
+    const rawLabel = candidate && candidate.label ? candidate.label : baseLabel;
+    const label = normalizeLabel(rawLabel, baseLabel);
+    const hex = String((candidate && candidate.hexcode) || '').toLowerCase();
+    const extraTags = Array.isArray(candidate && candidate.tags) ? candidate.tags : [];
+    const searchParts = [...tags, ...extraTags, hex].filter(Boolean);
+    bucket.emojis.push({
+        e: emoji,
+        l: label,
+        s: searchParts.join(' '),
+        o: Number(sortOrder) || 0
+    });
+}
+
 for (const item of data) {
-    if (!item || item.type !== 1 || item.group === undefined || item.group === 2) continue;
+    if (!item || item.group === undefined || item.group === 2) continue;
     const info = groupInfo.get(item.group);
-    if (!info || !item.emoji) continue;
+    if (!info) continue;
+    const baseEmoji = String(item.emoji || emojiFromHexcode(item.hexcode) || '').trim();
+    if (!baseEmoji) continue;
     let bucket = groupMap.get(item.group);
     if (!bucket) {
         bucket = { key: info.key, label: capitalize(info.message), emojis: [] };
@@ -35,15 +73,23 @@ for (const item of data) {
     const tags = Array.isArray(item.tags)
         ? item.tags.filter((tag) => typeof tag === 'string' && tag.trim()).map((tag) => tag.trim())
         : [];
-    bucket.emojis.push({
-        e: item.emoji,
-        l: String(item.label || ''),
-        s: [tags.join(' '), String(item.hexcode || '').toLowerCase()].filter(Boolean).join(' ')
-    });
-    emojiSet.add(item.emoji);
+    addEmoji(bucket, item, item.label || baseEmoji, tags, item.order);
+    const alternative = emojiFromHexcode(item.hexcode);
+    if (alternative && alternative !== baseEmoji) {
+        emojiSet.add(alternative);
+    }
+    if (Array.isArray(item.skins)) {
+        for (const skin of item.skins) {
+            addEmoji(bucket, skin, item.label || baseEmoji, tags, skin.order || item.order);
+        }
+    }
 }
 
 groups.sort((a, b) => a.order - b.order);
+for (const entry of groups) {
+    entry.group.emojis.sort((a, b) => a.o - b.o);
+    for (const item of entry.group.emojis) delete item.o;
+}
 const catalog = {
     groups: groups.map((entry) => entry.group),
     emojis: Array.from(emojiSet)

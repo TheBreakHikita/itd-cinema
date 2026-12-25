@@ -46,7 +46,7 @@ async function buildRuntime(config, { logger = console } = {}) {
     fs.mkdirSync(config.incomingDir, { recursive: true });
     cleanupStaleIncoming(config.incomingDir);
 
-    const db = openDb(config.dbPath);
+    const db = openDb(config.dbPath, { mediaDir: config.mediaDir });
     const auth = createAuth({ db, config });
     await auth.bootstrapAdmin(config.adminPassword, logger);
     auth.purgeExpiredSessions();

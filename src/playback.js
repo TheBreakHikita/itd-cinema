@@ -7,6 +7,33 @@ function clamp(value, min, max) {
     return Math.min(Math.max(value, min), max);
 }
 
+function shuffleArray(items) {
+    const result = items.slice();
+    for (let i = result.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [result[i], result[j]] = [result[j], result[i]];
+    }
+    return result;
+}
+
+function localDateKey(ms, timeZone) {
+    try {
+        return new Intl.DateTimeFormat('sv-SE', {
+            timeZone: timeZone || 'Europe/Moscow',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit'
+        }).format(new Date(Number(ms) || Date.now()));
+    } catch {
+        return new Intl.DateTimeFormat('sv-SE', {
+            timeZone: 'UTC',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit'
+        }).format(new Date(Number(ms) || Date.now()));
+    }
+}
+
 function createPlayback(db, { mediaBase = '' } = {}) {
     const events = new EventEmitter();
     const base = String(mediaBase || '').replace(/\/+$/, '');
@@ -29,23 +56,102 @@ function createPlayback(db, { mediaBase = '' } = {}) {
             serverTimeMs: now,
             media: null,
             intro: null,
-            ad: null
+            ad: null,
+            next: null
         };
     }
 
-    function activeIntro() {
-        const settings = getSettings(db);
-        if (!settings.introMediaId) return null;
+    function getIntroRow(id) {
         const row = db
             .prepare(
                 "SELECT * FROM media WHERE id = ? AND kind = 'intro' AND status = 'ready' AND duration_sec > 0"
             )
-            .get(Number(settings.introMediaId));
+            .get(Number(id));
         return row || null;
+    }
+
+    function activeIntros() {
+        const settings = getSettings(db);
+        const ids = Array.isArray(settings.introMediaIds) ? settings.introMediaIds : [];
+        const result = [];
+        const seen = new Set();
+        for (const id of ids) {
+            const numericId = Number(id);
+            if (!Number.isInteger(numericId) || numericId <= 0 || seen.has(numericId)) continue;
+            seen.add(numericId);
+            const row = getIntroRow(numericId);
+            if (row) result.push(row);
+        }
+        return result;
+    }
+
+    function activeIntro() {
+        return activeIntros()[0] || null;
     }
 
     function mediaUrl(row) {
         return `${base}/media/${row.id}/playback.mp4?v=${row.updated_at}`;
+    }
+
+    function posterUrl(row) {
+        return row && row.poster_file ? `${base}/media/${row.id}/poster.jpg?v=${row.updated_at}` : null;
+    }
+
+    function sourceDescriptor(phase, row) {
+        return {
+            phase,
+            mediaId: row.id,
+            streamUrl: mediaUrl(row),
+            posterUrl: posterUrl(row),
+            durationSec: Number(row.duration_sec) || 0
+        };
+    }
+
+    function findReadyAd(queue) {
+        while (queue.length) {
+            const id = queue.shift();
+            const ad = getAdMediaRow(db, id);
+            if (ad && ad.status === 'ready' && Number(ad.duration_sec) > 0) return ad;
+        }
+        return null;
+    }
+
+    function findReadyIntro(queue) {
+        while (queue.length) {
+            const id = queue.shift();
+            const intro = getIntroRow(id);
+            if (intro) return intro;
+        }
+        return null;
+    }
+
+    function nextDescriptor(row, phase, media) {
+        if (phase === 'ad') {
+            const nextAd = findReadyAd(parseAdQueue(row.ad_queue_json));
+            if (nextAd) return sourceDescriptor('ad', nextAd);
+            const nextIntro = findReadyIntro(parseAdQueue(row.intro_queue_json));
+            if (nextIntro) return sourceDescriptor('intro', nextIntro);
+            return media ? sourceDescriptor('feature', media) : null;
+        }
+        if (phase === 'intro') {
+            const nextIntro = findReadyIntro(parseAdQueue(row.intro_queue_json));
+            if (nextIntro) return sourceDescriptor('intro', nextIntro);
+            return media ? sourceDescriptor('feature', media) : null;
+        }
+        return null;
+    }
+
+    function isBlockShownToday(key, settings, now) {
+        const row = db.prepare('SELECT last_shown_at FROM pre_roll_state WHERE key = ?').get(key);
+        if (!row) return false;
+        return localDateKey(row.last_shown_at, settings.timezone) === localDateKey(now, settings.timezone);
+    }
+
+    function markBlockShown(key, now) {
+        db.prepare(
+            `INSERT INTO pre_roll_state (key, last_shown_at) VALUES (?, ?)
+             ON CONFLICT(key) DO UPDATE SET last_shown_at = excluded.last_shown_at`
+        ).run(key, now);
     }
 
     function getSnapshot(now = Date.now()) {
@@ -79,8 +185,12 @@ function createPlayback(db, { mediaBase = '' } = {}) {
                   ? intro
                   : media;
         const adQueue = parseAdQueue(row.ad_queue_json);
-        const adTotal = Number(row.ad_total) || 1 + adQueue.length;
-        const adIndex = Number(row.ad_index) || Math.max(1, adTotal - adQueue.length);
+        const adTotal = Number(row.ad_total) || (row.ad_media_id ? 1 + adQueue.length : 0);
+        const adIndex = Number(row.ad_index) || (row.ad_media_id ? Math.max(1, adTotal - adQueue.length) : 0);
+        const introQueue = parseAdQueue(row.intro_queue_json);
+        const introTotal = Number(row.intro_total) || (row.intro_media_id ? 1 + introQueue.length : 0);
+        const introIndex =
+            Number(row.intro_index) || (row.intro_media_id ? Math.max(1, introTotal - introQueue.length) : 0);
         return {
             active: true,
             mediaId: row.media_id,
@@ -108,7 +218,9 @@ function createPlayback(db, { mediaBase = '' } = {}) {
                           id: intro.id,
                           title: intro.title,
                           durationSec: intro.duration_sec,
-                          streamUrl: mediaUrl(intro)
+                          streamUrl: mediaUrl(intro),
+                          position: introIndex,
+                          total: introTotal
                       }
                     : null,
             ad:
@@ -125,7 +237,8 @@ function createPlayback(db, { mediaBase = '' } = {}) {
                           position: adIndex,
                           total: adTotal
                       }
-                    : null
+                    : null,
+            next: nextDescriptor(row, phase, media)
         };
     }
 
@@ -135,43 +248,59 @@ function createPlayback(db, { mediaBase = '' } = {}) {
         db.prepare(
             `UPDATE playback
              SET phase = 'feature', intro_media_id = NULL, ad_media_id = NULL, ad_queue_json = '[]',
-                 ad_index = 0, ad_total = 0, position_sec = 0, updated_at = ?, duration_sec = ?
+                 ad_index = 0, ad_total = 0, intro_queue_json = '[]', intro_index = 0, intro_total = 0,
+                 position_sec = 0, updated_at = ?, duration_sec = ?
              WHERE id = 1`
         ).run(now, movieDuration);
     }
 
     function advancePreRoll(row, now) {
         if (row.phase === 'ad') {
-            const queue = parseAdQueue(row.ad_queue_json);
-            while (queue.length) {
-                const nextId = queue.shift();
-                const ad = getAdMediaRow(db, nextId);
-                if (ad && ad.status === 'ready' && Number(ad.duration_sec) > 0) {
-                    db.prepare(
-                        `UPDATE playback
-                         SET phase = 'ad', ad_media_id = ?, ad_queue_json = ?, ad_index = ?,
-                             position_sec = 0, updated_at = ?, duration_sec = ?
-                         WHERE id = 1`
-                    ).run(nextId, JSON.stringify(queue), Number(row.ad_index) + 1, now, Number(ad.duration_sec));
-                    return;
-                }
+            const adQueue = parseAdQueue(row.ad_queue_json);
+            const ad = findReadyAd(adQueue);
+            if (ad) {
+                db.prepare(
+                    `UPDATE playback
+                     SET phase = 'ad', ad_media_id = ?, ad_queue_json = ?, ad_index = ?,
+                         position_sec = 0, updated_at = ?, duration_sec = ?
+                     WHERE id = 1`
+                ).run(ad.id, JSON.stringify(adQueue), Number(row.ad_index) + 1, now, Number(ad.duration_sec));
+                return;
             }
-            if (row.intro_media_id) {
-                const intro = db.prepare('SELECT * FROM media WHERE id = ?').get(row.intro_media_id);
-                if (intro && intro.status === 'ready' && Number(intro.duration_sec) > 0) {
-                    db.prepare(
-                        `UPDATE playback
-                         SET phase = 'intro', ad_media_id = NULL, ad_queue_json = '[]', ad_index = 0, ad_total = 0,
-                             position_sec = 0, updated_at = ?, duration_sec = ?
-                         WHERE id = 1`
-                    ).run(now, Number(intro.duration_sec));
-                    return;
-                }
+            const introQueue = parseAdQueue(row.intro_queue_json);
+            const intro = findReadyIntro(introQueue);
+            if (intro) {
+                markBlockShown('intros', now);
+                db.prepare(
+                    `UPDATE playback
+                     SET phase = 'intro', ad_media_id = NULL, ad_queue_json = '[]', ad_index = 0, ad_total = 0,
+                         intro_media_id = ?, intro_queue_json = ?, intro_index = ?,
+                         position_sec = 0, updated_at = ?, duration_sec = ?
+                     WHERE id = 1`
+                ).run(
+                    intro.id,
+                    JSON.stringify(introQueue),
+                    Number(row.intro_index) + 1,
+                    now,
+                    Number(intro.duration_sec)
+                );
+                return;
             }
             transitionToFeature(row, now);
             return;
         }
         if (row.phase === 'intro') {
+            const introQueue = parseAdQueue(row.intro_queue_json);
+            const intro = findReadyIntro(introQueue);
+            if (intro) {
+                db.prepare(
+                    `UPDATE playback
+                     SET phase = 'intro', intro_media_id = ?, intro_queue_json = ?, intro_index = ?,
+                         position_sec = 0, updated_at = ?, duration_sec = ?
+                     WHERE id = 1`
+                ).run(intro.id, JSON.stringify(introQueue), Number(row.intro_index) + 1, now, Number(intro.duration_sec));
+                return;
+            }
             transitionToFeature(row, now);
         }
     }
@@ -202,8 +331,19 @@ function createPlayback(db, { mediaBase = '' } = {}) {
 
         const previous = getRow();
         const canPreRoll = !continueShow && !previous;
-        const intro = canPreRoll ? activeIntro() : null;
-        const ads = canPreRoll ? listActiveAdMediaRows(db) : [];
+        const settings = getSettings(db);
+        let ads = [];
+        let intros = [];
+        if (canPreRoll) {
+            if (!(settings.adsOncePerDay && isBlockShownToday('ads', settings, now))) {
+                ads = listActiveAdMediaRows(db);
+                if (settings.shuffleAds && ads.length > 1) ads = shuffleArray(ads);
+            }
+            if (!(settings.introsOncePerDay && isBlockShownToday('intros', settings, now))) {
+                intros = activeIntros();
+                if (settings.shuffleIntros && intros.length > 1) intros = shuffleArray(intros);
+            }
+        }
         let phase = 'feature';
         let phaseDuration = duration;
         let introMediaId = null;
@@ -211,6 +351,11 @@ function createPlayback(db, { mediaBase = '' } = {}) {
         let adQueueJson = '[]';
         let adIndex = 0;
         let adTotal = 0;
+        let introQueueJson = '[]';
+        let introIndex = 0;
+        let introTotal = 0;
+        let markAdsShown = false;
+        let markIntrosShown = false;
         if (ads.length) {
             const firstAd = ads[0];
             phase = 'ad';
@@ -219,11 +364,19 @@ function createPlayback(db, { mediaBase = '' } = {}) {
             adQueueJson = JSON.stringify(ads.slice(1).map((ad) => ad.id));
             adIndex = 1;
             adTotal = ads.length;
-            introMediaId = intro ? intro.id : null;
-        } else if (intro) {
+            introQueueJson = JSON.stringify(intros.map((intro) => intro.id));
+            introIndex = 0;
+            introTotal = intros.length;
+            markAdsShown = true;
+        } else if (intros.length) {
+            const firstIntro = intros[0];
             phase = 'intro';
-            phaseDuration = Number(intro.duration_sec);
-            introMediaId = intro.id;
+            phaseDuration = Number(firstIntro.duration_sec);
+            introMediaId = firstIntro.id;
+            introQueueJson = JSON.stringify(intros.slice(1).map((intro) => intro.id));
+            introIndex = 1;
+            introTotal = intros.length;
+            markIntrosShown = true;
         }
 
         const tx = db.transaction(() => {
@@ -246,11 +399,14 @@ function createPlayback(db, { mediaBase = '' } = {}) {
                     );
                 }
             }
+            if (markAdsShown) markBlockShown('ads', now);
+            if (markIntrosShown) markBlockShown('intros', now);
             db.prepare(
                 `INSERT INTO playback
                     (id, media_id, screening_id, intro_media_id, ad_media_id, ad_queue_json, ad_index, ad_total,
-                     phase, is_playing, position_sec, updated_at, duration_sec)
-                 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)
+                     intro_queue_json, intro_index, intro_total, phase, is_playing, position_sec, updated_at,
+                     duration_sec)
+                 VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)
                  ON CONFLICT(id) DO UPDATE SET
                     media_id = excluded.media_id,
                     screening_id = excluded.screening_id,
@@ -259,6 +415,9 @@ function createPlayback(db, { mediaBase = '' } = {}) {
                     ad_queue_json = excluded.ad_queue_json,
                     ad_index = excluded.ad_index,
                     ad_total = excluded.ad_total,
+                    intro_queue_json = excluded.intro_queue_json,
+                    intro_index = excluded.intro_index,
+                    intro_total = excluded.intro_total,
                     phase = excluded.phase,
                     is_playing = 1,
                     position_sec = 0,
@@ -272,6 +431,9 @@ function createPlayback(db, { mediaBase = '' } = {}) {
                 adQueueJson,
                 adIndex,
                 adTotal,
+                introQueueJson,
+                introIndex,
+                introTotal,
                 phase,
                 now,
                 phaseDuration
@@ -396,4 +558,4 @@ function createPlayback(db, { mediaBase = '' } = {}) {
     };
 }
 
-module.exports = { createPlayback, clamp };
+module.exports = { createPlayback, clamp, shuffleArray, localDateKey };

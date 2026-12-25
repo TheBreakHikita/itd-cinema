@@ -8,10 +8,10 @@
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <script src="/config.js"></script>
     <script src="/js/boot.js"></script>
-    <link rel="stylesheet" href="/style.css?v=20261223-3">
-    <script src="/js/common.js?v=20261223-3" defer></script>
-    <script src="/js/emoji-data.js?v=20261223-3" defer></script>
-    <script src="/js/viewer.js?v=20261223-3" defer></script>
+    <link rel="stylesheet" href="/style.css?v=20261226-2">
+    <script src="/js/common.js?v=20261226-1" defer></script>
+    <script src="/js/emoji-data.js?v=20261226-1" defer></script>
+    <script src="/js/viewer.js?v=20261226-2" defer></script>
 </head>
 <body class="viewer-page">
     <header class="topbar">
@@ -72,7 +72,8 @@
     <main id="cinema-room" class="room hidden">
         <section class="stage" aria-label="Экран">
             <div class="video-container" id="video-wrap">
-                <video id="video-player" playsinline preload="auto" referrerpolicy="no-referrer"></video>
+                <video id="video-player" class="is-current" playsinline preload="auto" referrerpolicy="no-referrer"></video>
+                <video id="video-player-standby" playsinline preload="auto" referrerpolicy="no-referrer" muted></video>
                 <div id="ad-pill" class="ad-pill hidden" aria-live="polite"></div>
                 <div id="room-loading" class="video-overlay hidden" role="status">
                     <div class="idle-icon" aria-hidden="true">🍿</div>
@@ -80,10 +81,26 @@
                     <p class="muted">Загружаем показ и чат.</p>
                 </div>
                 <div id="video-idle" class="video-overlay">
-                    <div class="idle-icon" aria-hidden="true">🎬</div>
-                    <h2>Сейчас показа нет</h2>
-                    <p class="muted">Загляните в афишу — следующий сеанс скоро начнётся.</p>
-                    <a href="/schedule" class="btn btn-primary">Открыть афишу</a>
+                    <div id="idle-default" class="idle-default">
+                        <div class="idle-icon" aria-hidden="true">🎬</div>
+                        <h2>Сейчас показа нет</h2>
+                        <p class="muted">Загляните в афишу — следующий сеанс скоро начнётся.</p>
+                        <a href="/schedule" class="btn btn-primary">Открыть афишу</a>
+                    </div>
+                    <div id="countdown-card" class="countdown-card hidden">
+                        <div class="countdown-panel">
+                            <div class="countdown-poster-wrap">
+                                <img id="countdown-poster" alt="Постер фильма" class="hidden">
+                                <div id="countdown-poster-placeholder" class="poster-placeholder">ИТД</div>
+                            </div>
+                            <div class="countdown-info">
+                                <h2 id="countdown-title"></h2>
+                                <p id="countdown-when" class="countdown-when"></p>
+                                <p id="countdown-remaining" class="countdown-remaining" aria-live="off">До начала: 0:00:00</p>
+                            </div>
+                        </div>
+                        <a href="/schedule" class="btn btn-primary countdown-btn">Открыть афишу</a>
+                    </div>
                 </div>
                 <button id="autoplay-gate" class="autoplay-gate hidden" type="button">
                     <span class="gate-icon" aria-hidden="true">▶</span>

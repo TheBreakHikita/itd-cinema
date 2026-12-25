@@ -739,7 +739,7 @@ function encodeFailure(config, db, encodersService, job, mediaRow, err, logger) 
 async function runWorker(config, { logger = console, once = false } = {}) {
     fs.mkdirSync(config.workDir, { recursive: true });
     fs.mkdirSync(config.mediaDir, { recursive: true });
-    const db = openDb(config.dbPath);
+    const db = openDb(config.dbPath, { mediaDir: config.mediaDir });
     const encodersService = createEncodersService({ db, config, logger });
     reconcileStartupJobs(config, db, encodersService, logger);
     logger.log('[worker] Запущен');

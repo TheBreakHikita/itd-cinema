@@ -40,6 +40,7 @@ function createPublicRouter({ db, playback, screenings, auth, restrictions, afis
             serverTimeMs: now,
             settings,
             playback: playback.getSnapshot(now),
+            nextScreening: screenings.getNextScreening ? screenings.getNextScreening(now) : null,
             restriction: {
                 muted: mute
                     ? {
@@ -123,8 +124,19 @@ function createPublicRouter({ db, playback, screenings, auth, restrictions, afis
             timezone: settings.timezone,
             playbackActive: Boolean(snapshot && snapshot.active),
             items: screenings.listPublic(now),
+            announcements: screenings.listPublicAnnouncements ? screenings.listPublicAnnouncements(now) : [],
             queue: screenings.listPublicQueue ? screenings.listPublicQueue(now) : [],
-            posters: afisha ? afisha.listPosters() : []
+            posters: afisha ? afisha.listPosters() : [],
+            nextScreening: screenings.getNextScreening ? screenings.getNextScreening(now) : null
+        });
+    });
+
+    router.get('/public/next-screening', (req, res) => {
+        const now = Date.now();
+        res.set('Cache-Control', 'no-store');
+        res.json({
+            serverTimeMs: now,
+            nextScreening: screenings.getNextScreening ? screenings.getNextScreening(now) : null
         });
     });
 

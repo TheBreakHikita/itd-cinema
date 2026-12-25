@@ -17,6 +17,7 @@ async function login(agent) {
 test('БД: миграция старой базы добавляет новые колонки и таблицы без потери данных', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'itd-cinema-migrate-'));
     const dbPath = path.join(dir, 'old.sqlite');
+    let db = null;
     try {
         const raw = new Database(dbPath);
         raw.exec(`
@@ -40,7 +41,7 @@ test('БД: миграция старой базы добавляет новые
         `);
         raw.close();
 
-        const db = openDb(dbPath);
+        db = openDb(dbPath);
         const mediaColumns = db.prepare('PRAGMA table_info(media)').all().map((c) => c.name);
         const screeningColumns = db.prepare('PRAGMA table_info(screenings)').all().map((c) => c.name);
         const chatColumns = db.prepare('PRAGMA table_info(chat_messages)').all().map((c) => c.name);
@@ -61,8 +62,10 @@ test('БД: миграция старой базы добавляет новые
         const oldScreening = db.prepare('SELECT * FROM screenings WHERE id = 1').get();
         assert.equal(oldScreening.hidden_from_public, 0);
         db.close();
+        db = null;
     } finally {
-        fs.rmSync(dir, { recursive: true, force: true });
+        if (db && db.open) db.close();
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
 });
 

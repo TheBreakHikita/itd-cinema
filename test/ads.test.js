@@ -241,6 +241,7 @@ test('Админка: загрузка рекламы, метаданные, в�
 test('БД: старая таблица playback пересобирается и сохраняет текущий показ', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'itd-cinema-playback-migrate-'));
     const dbPath = path.join(dir, 'old.sqlite');
+    let db = null;
     try {
         const raw = new Database(dbPath);
         raw.exec(`
@@ -278,7 +279,7 @@ test('БД: старая таблица playback пересобирается и
         `);
         raw.close();
 
-        const db = openDb(dbPath);
+        db = openDb(dbPath);
         const playbackColumns = db.prepare('PRAGMA table_info(playback)').all().map((c) => c.name);
         assert.ok(playbackColumns.includes('ad_media_id'));
         assert.ok(playbackColumns.includes('ad_queue_json'));
@@ -297,7 +298,9 @@ test('БД: старая таблица playback пересобирается и
         const jobColumns = db.prepare('PRAGMA table_info(encode_jobs)').all().map((c) => c.name);
         assert.ok(jobColumns.includes('remote_priority'));
         db.close();
+        db = null;
     } finally {
-        fs.rmSync(dir, { recursive: true, force: true });
+        if (db && db.open) db.close();
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
 });

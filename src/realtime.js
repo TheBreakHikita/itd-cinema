@@ -1,6 +1,7 @@
 const { Server } = require('socket.io');
 const { getSettings, getPublicSettings } = require('./settings');
-const { addChatMessage, maskBannedWords, trimChatHistory } = require('./chat');
+const { addChatMessage, maskBannedWords, trimChatHistory, checkChatFilters } = require('./chat');
+const { recordVisitor } = require('./visitors');
 const { getSocketIp } = require('./ip');
 const { registerSchema, chatMessageSchema } = require('./util/validation');
 
@@ -81,6 +82,7 @@ function attachRealtime({ server, db, config, auth, presence, restrictions, bus,
         socket.data.nickname = null;
         socket.data.emoji = null;
         socket.data.lastChatAt = 0;
+        socket.data.lastChatText = '';
 
         socket.on('clock:sync', (arg, maybeCb) => {
             const cb = typeof arg === 'function' ? arg : maybeCb;
@@ -168,6 +170,17 @@ function attachRealtime({ server, db, config, auth, presence, restrictions, bus,
                 browser: String(socket.handshake.headers['user-agent'] || '').slice(0, 500),
                 connectedAt: Date.now()
             });
+            try {
+                recordVisitor(db, {
+                    ip: socket.data.ip || getSocketIp(socket),
+                    nickname: socket.data.nickname,
+                    emoji: socket.data.emoji,
+                    userAgent: String(socket.handshake.headers['user-agent'] || ''),
+                    now: Date.now()
+                });
+            } catch {
+                // История пользователей не должна мешать входу в зал.
+            }
             emitUsers();
             const response = { ok: true, nickname: socket.data.nickname };
             if (socket.data.emoji) response.emoji = socket.data.emoji;
@@ -203,6 +216,15 @@ function attachRealtime({ server, db, config, auth, presence, restrictions, bus,
                 respond({ ok: false, error: 'Сообщение должно быть от 1 до 500 символов' });
                 return;
             }
+            const filtered = checkChatFilters(parsed.data.text, settings, {
+                previousText: socket.data.lastChatText,
+                previousAt: socket.data.lastChatAt,
+                now
+            });
+            if (filtered) {
+                respond({ ok: false, ...filtered });
+                return;
+            }
             const interval = Math.max(1000, settings.chatSlowModeSec * 1000);
             if (socket.data.lastChatAt && now - socket.data.lastChatAt < interval) {
                 const wait = Math.ceil((interval - (now - socket.data.lastChatAt)) / 1000);
@@ -210,13 +232,27 @@ function attachRealtime({ server, db, config, auth, presence, restrictions, bus,
                 return;
             }
             const text = maskBannedWords(parsed.data.text, settings.bannedWords);
+            const authorIp = socket.data.ip || getSocketIp(socket);
             socket.data.lastChatAt = now;
+            socket.data.lastChatText = parsed.data.text;
             const message = addChatMessage(db, {
                 nickname: socket.data.nickname,
                 emoji: socket.data.emoji,
+                ip: authorIp,
                 text,
                 createdAt: now
             });
+            try {
+                recordVisitor(db, {
+                    ip: authorIp,
+                    nickname: socket.data.nickname,
+                    emoji: socket.data.emoji,
+                    userAgent: String(socket.handshake.headers['user-agent'] || ''),
+                    now
+                });
+            } catch {
+                // ignore visitor history errors
+            }
             if (message.id % 200 === 0) trimChatHistory(db, 1000);
             bus.emit('chat:message', message);
             respond({ ok: true, message });

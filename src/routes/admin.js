@@ -36,6 +36,7 @@ const { updateAd, reorderAds, getAdRow } = require('../ads');
 const { MAX_POSTER_IMAGE_BYTES } = require('../afisha');
 const { getRequestIp } = require('../ip');
 const { listChatMessages, deleteChatMessage, clearChatMessages } = require('../chat');
+const { listVisitors } = require('../visitors');
 
 function isYoutubeUrl(raw) {
     let url;
@@ -392,7 +393,7 @@ function createAdminRouter({
             queue: screenings.listQueue(),
             encoders: encoders ? encoders.listEncoders(now) : [],
             afishaPosters: afisha ? afisha.listPosters() : [],
-            chatMessages: listChatMessages(db, 200)
+            chatMessages: listChatMessages(db, 200, { includeIp: true })
         });
     });
 
@@ -407,8 +408,14 @@ function createAdminRouter({
             if (!parsed.success) {
                 throw new HttpError(400, 'VALIDATION_ERROR', formatZodError(parsed.error));
             }
-            if (parsed.data.introMediaId !== undefined && parsed.data.introMediaId !== null) {
-                const intro = media.getMediaRow(parsed.data.introMediaId);
+            const introIdsToCheck =
+                parsed.data.introMediaIds !== undefined
+                    ? parsed.data.introMediaIds
+                    : parsed.data.introMediaId
+                      ? [parsed.data.introMediaId]
+                      : [];
+            for (const introId of introIdsToCheck) {
+                const intro = media.getMediaRow(introId);
                 if (!intro || intro.kind !== 'intro') {
                     throw new HttpError(400, 'BAD_INTRO', 'Выбранное видео не найдено среди вступлений');
                 }
@@ -767,9 +774,17 @@ function createAdminRouter({
             const id = parseId(req.params.id);
             const row = media.getMediaRow(id);
             media.deleteMedia(id);
-            if (row && row.kind === 'intro' && getSettings(db).introMediaId === id) {
-                updateSettings(db, { introMediaId: null });
-                bus.emit('settings:changed');
+            if (row && row.kind === 'intro') {
+                const currentSettings = getSettings(db);
+                const selectedIntros = Array.isArray(currentSettings.introMediaIds)
+                    ? currentSettings.introMediaIds
+                    : [];
+                if (selectedIntros.includes(id)) {
+                    updateSettings(db, {
+                        introMediaIds: selectedIntros.filter((introId) => introId !== id)
+                    });
+                    bus.emit('settings:changed');
+                }
             }
             bus.emit('admin:refresh');
             bus.emit('schedule:changed');
@@ -986,6 +1001,9 @@ function createAdminRouter({
             const id = parseId(req.params.id);
             const item = screenings.getScreening(id);
             if (!item) throw new HttpError(404, 'SCREENING_NOT_FOUND', 'Сеанс не найден');
+            if (!item.mediaId) {
+                throw new HttpError(409, 'SCREENING_NO_MEDIA', 'Сначала прикрепите готовый фильм');
+            }
             if (!['scheduled', 'missed'].includes(item.status)) {
                 throw new HttpError(409, 'SCREENING_NOT_STARTABLE', 'Этот сеанс нельзя запустить');
             }
@@ -1097,10 +1115,22 @@ function createAdminRouter({
         })
     );
 
+    // --- Сохранённые пользователи ---
+    router.get('/visitors', (req, res) => {
+        const onlineIps = new Set((presence.list() || []).map((user) => user.ip).filter(Boolean));
+        const data = listVisitors(db, {
+            search: String(req.query.search || ''),
+            limit: req.query.limit,
+            offset: req.query.offset,
+            onlineIps
+        });
+        res.json(data);
+    });
+
     // --- Чат ---
     router.get('/chat/messages', (req, res) => {
         const limit = Math.max(1, Math.min(500, Number(req.query.limit) || 200));
-        res.json({ messages: listChatMessages(db, limit) });
+        res.json({ messages: listChatMessages(db, limit, { includeIp: true }) });
     });
 
     router.delete(

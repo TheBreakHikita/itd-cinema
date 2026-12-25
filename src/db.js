@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const Database = require('better-sqlite3');
 
 const SCHEMA = `
@@ -65,16 +66,18 @@ CREATE INDEX IF NOT EXISTS idx_ads_enabled_order ON ads(enabled, sort_order, id)
 
 CREATE TABLE IF NOT EXISTS screenings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
-    starts_at INTEGER NOT NULL,
+    media_id INTEGER REFERENCES media(id) ON DELETE CASCADE,
+    starts_at INTEGER,
     auto_start INTEGER NOT NULL DEFAULT 1,
     title_override TEXT,
     genre_override TEXT,
+    description_override TEXT,
     custom_poster_file TEXT,
     status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'playing', 'completed', 'cancelled', 'missed')),
     hidden_from_public INTEGER NOT NULL DEFAULT 0,
     queue_after_id INTEGER REFERENCES screenings(id) ON DELETE CASCADE,
     queue_position INTEGER,
+    legacy_afisha_id INTEGER,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
@@ -89,11 +92,19 @@ CREATE TABLE IF NOT EXISTS playback (
     ad_queue_json TEXT NOT NULL DEFAULT '[]',
     ad_index INTEGER NOT NULL DEFAULT 0,
     ad_total INTEGER NOT NULL DEFAULT 0,
+    intro_queue_json TEXT NOT NULL DEFAULT '[]',
+    intro_index INTEGER NOT NULL DEFAULT 0,
+    intro_total INTEGER NOT NULL DEFAULT 0,
     phase TEXT NOT NULL DEFAULT 'feature' CHECK (phase IN ('ad', 'intro', 'feature')),
     is_playing INTEGER NOT NULL DEFAULT 0,
     position_sec REAL NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL,
     duration_sec REAL NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS pre_roll_state (
+    key TEXT PRIMARY KEY,
+    last_shown_at INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS afisha_posters (
@@ -109,11 +120,24 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nickname TEXT NOT NULL,
     author_emoji TEXT,
+    author_ip TEXT,
     text TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     deleted_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_chat_created ON chat_messages(created_at);
+
+CREATE TABLE IF NOT EXISTS visitors (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ip TEXT NOT NULL,
+    nickname TEXT NOT NULL,
+    emoji TEXT NOT NULL DEFAULT '',
+    first_seen_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    last_user_agent TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_visitors_identity ON visitors(ip, nickname, emoji);
+CREATE INDEX IF NOT EXISTS idx_visitors_last_seen ON visitors(last_seen_at);
 
 CREATE TABLE IF NOT EXISTS ip_mutes (
     ip TEXT PRIMARY KEY,
@@ -184,8 +208,83 @@ function hasColumn(db, table, column) {
     return db.prepare(`PRAGMA table_info(${table})`).all().some((row) => row.name === column);
 }
 
-function migrate(db) {
-    const tx = db.transaction(() => {
+function rebuildScreenings(db) {
+    db.exec(`
+        DROP TABLE IF EXISTS screenings_new;
+        CREATE TABLE screenings_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            media_id INTEGER REFERENCES media(id) ON DELETE CASCADE,
+            starts_at INTEGER,
+            auto_start INTEGER NOT NULL DEFAULT 1,
+            title_override TEXT,
+            genre_override TEXT,
+            description_override TEXT,
+            custom_poster_file TEXT,
+            status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'playing', 'completed', 'cancelled', 'missed')),
+            hidden_from_public INTEGER NOT NULL DEFAULT 0,
+            queue_after_id INTEGER REFERENCES screenings(id) ON DELETE CASCADE,
+            queue_position INTEGER,
+            legacy_afisha_id INTEGER,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        INSERT INTO screenings_new
+            (id, media_id, starts_at, auto_start, title_override, genre_override, description_override,
+             custom_poster_file, status, hidden_from_public, queue_after_id, queue_position,
+             legacy_afisha_id, created_at, updated_at)
+        SELECT id, media_id, starts_at, auto_start, title_override, genre_override, description_override,
+               custom_poster_file, status, hidden_from_public, queue_after_id, queue_position,
+               legacy_afisha_id, created_at, updated_at
+        FROM screenings;
+        DROP TABLE screenings;
+        ALTER TABLE screenings_new RENAME TO screenings;
+    `);
+}
+
+function migrateAfishaPosters(db, mediaDir) {
+    const rows = db.prepare('SELECT * FROM afisha_posters ORDER BY id ASC').all();
+    if (!rows.length) return;
+    const exists = db.prepare('SELECT id FROM screenings WHERE legacy_afisha_id = ?');
+    const insert = db.prepare(
+        `INSERT INTO screenings
+            (media_id, starts_at, auto_start, title_override, genre_override, description_override,
+             custom_poster_file, status, hidden_from_public, queue_after_id, queue_position,
+             legacy_afisha_id, created_at, updated_at)
+         VALUES (NULL, NULL, 0, ?, NULL, ?, ?, 'scheduled', 0, NULL, NULL, ?, ?, ?)`
+    );
+    for (const row of rows) {
+        if (exists.get(row.id)) continue;
+        let posterFile = row.image_file || null;
+        if (posterFile && mediaDir) {
+            const source = path.resolve(mediaDir, String(posterFile));
+            const allowedRoot = path.resolve(mediaDir, 'afisha') + path.sep;
+            if (source.startsWith(allowedRoot) && fs.existsSync(source)) {
+                const ext = path.extname(source).toLowerCase() || '.jpg';
+                const relative = path.posix.join('afisha', 'screenings', `${crypto.randomUUID()}${ext}`);
+                const target = path.join(mediaDir, relative);
+                try {
+                    fs.mkdirSync(path.dirname(target), { recursive: true });
+                    fs.copyFileSync(source, target);
+                    posterFile = relative;
+                } catch {
+                    posterFile = row.image_file || null;
+                }
+            }
+        }
+        const now = Date.now();
+        insert.run(
+            row.title || 'Афиша',
+            row.description || '',
+            posterFile,
+            row.id,
+            Number(row.created_at) || now,
+            Number(row.updated_at) || now
+        );
+    }
+}
+
+function migrate(db, { mediaDir = null } = {}) {
+    const pre = db.transaction(() => {
         if (!hasColumn(db, 'media', 'cancel_requested')) {
             db.exec('ALTER TABLE media ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0');
         }
@@ -195,14 +294,32 @@ function migrate(db) {
         if (!hasColumn(db, 'encode_jobs', 'remote_priority')) {
             db.exec('ALTER TABLE encode_jobs ADD COLUMN remote_priority INTEGER NOT NULL DEFAULT 0');
         }
+        if (!hasColumn(db, 'screenings', 'auto_start')) {
+            db.exec('ALTER TABLE screenings ADD COLUMN auto_start INTEGER NOT NULL DEFAULT 1');
+        }
+        if (!hasColumn(db, 'screenings', 'title_override')) {
+            db.exec('ALTER TABLE screenings ADD COLUMN title_override TEXT');
+        }
+        if (!hasColumn(db, 'screenings', 'genre_override')) {
+            db.exec('ALTER TABLE screenings ADD COLUMN genre_override TEXT');
+        }
         if (!hasColumn(db, 'screenings', 'hidden_from_public')) {
             db.exec('ALTER TABLE screenings ADD COLUMN hidden_from_public INTEGER NOT NULL DEFAULT 0');
         }
         if (!hasColumn(db, 'screenings', 'custom_poster_file')) {
             db.exec('ALTER TABLE screenings ADD COLUMN custom_poster_file TEXT');
         }
+        if (!hasColumn(db, 'screenings', 'description_override')) {
+            db.exec('ALTER TABLE screenings ADD COLUMN description_override TEXT');
+        }
+        if (!hasColumn(db, 'screenings', 'legacy_afisha_id')) {
+            db.exec('ALTER TABLE screenings ADD COLUMN legacy_afisha_id INTEGER');
+        }
         if (!hasColumn(db, 'chat_messages', 'author_emoji')) {
             db.exec('ALTER TABLE chat_messages ADD COLUMN author_emoji TEXT');
+        }
+        if (!hasColumn(db, 'chat_messages', 'author_ip')) {
+            db.exec('ALTER TABLE chat_messages ADD COLUMN author_ip TEXT');
         }
         if (!hasColumn(db, 'screenings', 'queue_after_id')) {
             db.exec('ALTER TABLE screenings ADD COLUMN queue_after_id INTEGER REFERENCES screenings(id) ON DELETE CASCADE');
@@ -231,6 +348,9 @@ function migrate(db) {
                     ad_queue_json TEXT NOT NULL DEFAULT '[]',
                     ad_index INTEGER NOT NULL DEFAULT 0,
                     ad_total INTEGER NOT NULL DEFAULT 0,
+                    intro_queue_json TEXT NOT NULL DEFAULT '[]',
+                    intro_index INTEGER NOT NULL DEFAULT 0,
+                    intro_total INTEGER NOT NULL DEFAULT 0,
                     phase TEXT NOT NULL DEFAULT 'feature' CHECK (phase IN ('ad', 'intro', 'feature')),
                     is_playing INTEGER NOT NULL DEFAULT 0,
                     position_sec REAL NOT NULL DEFAULT 0,
@@ -239,8 +359,10 @@ function migrate(db) {
                 );
                 INSERT INTO playback_new
                     (id, media_id, screening_id, intro_media_id, ad_media_id, ad_queue_json, ad_index, ad_total,
-                     phase, is_playing, position_sec, updated_at, duration_sec)
+                     intro_queue_json, intro_index, intro_total, phase, is_playing, position_sec, updated_at,
+                     duration_sec)
                 SELECT id, media_id, screening_id, intro_media_id, NULL, '[]', 0, 0,
+                       '[]', 0, 0,
                        CASE WHEN phase = 'intro' THEN 'intro' ELSE 'feature' END,
                        is_playing, position_sec, updated_at, duration_sec
                 FROM playback;
@@ -248,15 +370,45 @@ function migrate(db) {
                 ALTER TABLE playback_new RENAME TO playback;
             `);
         }
+        if (!hasColumn(db, 'playback', 'intro_queue_json')) {
+            db.exec("ALTER TABLE playback ADD COLUMN intro_queue_json TEXT NOT NULL DEFAULT '[]'");
+        }
+        if (!hasColumn(db, 'playback', 'intro_index')) {
+            db.exec('ALTER TABLE playback ADD COLUMN intro_index INTEGER NOT NULL DEFAULT 0');
+        }
+        if (!hasColumn(db, 'playback', 'intro_total')) {
+            db.exec('ALTER TABLE playback ADD COLUMN intro_total INTEGER NOT NULL DEFAULT 0');
+        }
+    });
+    pre();
+
+    const screeningsInfo = db.prepare('PRAGMA table_info(screenings)').all();
+    const needsScreeningsRebuild = screeningsInfo.some(
+        (row) => (row.name === 'media_id' || row.name === 'starts_at') && Number(row.notnull) === 1
+    );
+    if (needsScreeningsRebuild) {
+        db.pragma('foreign_keys = OFF');
+        try {
+            const tx = db.transaction(() => rebuildScreenings(db));
+            tx();
+        } finally {
+            db.pragma('foreign_keys = ON');
+        }
+    }
+
+    const post = db.transaction(() => {
         db.exec(
             'CREATE INDEX IF NOT EXISTS idx_screenings_queue_after ON screenings(queue_after_id);' +
-                'CREATE INDEX IF NOT EXISTS idx_screenings_queue_position ON screenings(queue_position);'
+                'CREATE INDEX IF NOT EXISTS idx_screenings_queue_position ON screenings(queue_position);' +
+                'CREATE UNIQUE INDEX IF NOT EXISTS idx_screenings_legacy_afisha ON screenings(legacy_afisha_id) ' +
+                'WHERE legacy_afisha_id IS NOT NULL;'
         );
+        migrateAfishaPosters(db, mediaDir);
     });
-    tx();
+    post();
 }
 
-function openDb(dbPath, { readonly = false } = {}) {
+function openDb(dbPath, { readonly = false, mediaDir = null } = {}) {
     if (dbPath !== ':memory:') {
         fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     }
@@ -267,7 +419,9 @@ function openDb(dbPath, { readonly = false } = {}) {
     db.pragma('busy_timeout = 5000');
     if (!readonly) {
         db.exec(SCHEMA);
-        migrate(db);
+        const resolvedMediaDir =
+            mediaDir || (dbPath === ':memory:' ? null : path.join(path.dirname(dbPath), 'media'));
+        migrate(db, { mediaDir: resolvedMediaDir });
     }
     return db;
 }

@@ -21,7 +21,7 @@ function attachAd(db, mediaId, meta = {}, now = Date.now()) {
         )
         .run(
             Number(mediaId),
-            normalizeNullable(meta.emoji, 32),
+            normalizeNullable(meta.emoji, 64),
             normalizeText(meta.nickname, 32),
             normalizeNullable(meta.linkUrl, 1000),
             meta.enabled === false ? 0 : 1,
@@ -81,7 +81,7 @@ function updateAd(db, id, patch = {}, now = Date.now()) {
     const values = [];
     if (patch.emoji !== undefined) {
         fields.push('emoji = ?');
-        values.push(normalizeNullable(patch.emoji, 32));
+        values.push(normalizeNullable(patch.emoji, 64));
     }
     if (patch.nickname !== undefined) {
         fields.push('nickname = ?');
