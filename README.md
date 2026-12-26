@@ -24,10 +24,10 @@ Node.js 20+ (рекомендуется 22 LTS), Express, Socket.IO, SQLite (`be
 
 ## Схема «Render + VPS»
 
-- **Render** (бесплатный Web Service, без диска) запускает `render.js` (`npm start`): раздаёт только `public/` и отдаёт `/config.js` с адресом API из переменной `ITD_API_BASE` (по умолчанию `https://185.72.147.26.sslip.io`). Базы и фильмов на Render нет.
-- **VPS** запускает полный backend (`server.js` + `src/worker.js`): API, Socket.IO, SQLite, медиатека, ffmpeg/yt-dlp и раздачу `/media`. В `/etc/itd-cinema/env` задаются `PUBLIC_ORIGIN=<адрес Render>`, `SELF_ORIGIN=https://<домен VPS>`, `CORS_ORIGINS=<адрес Render>`. Вход в админку с домена Render работает по токену `Authorization: Bearer` (хранится в `localStorage`), cookie оставлена как запасной вариант.
+- **Render** (бесплатный Web Service, без диска) запускает `render.js` (`npm start`): раздаёт только `public/` и отдаёт `/config.js` с адресом API из переменной `ITD_API_BASE` (по умолчанию `https://185.72.147.26.sslip.io:8443`). Базы и фильмов на Render нет.
+- **VPS** запускает полный backend (`server.js` + `src/worker.js`): API, Socket.IO, SQLite, медиатека, ffmpeg/yt-dlp и раздачу `/media`. В `/etc/itd-cinema/env` задаются `PUBLIC_ORIGIN=<адрес Render>`, `SELF_ORIGIN=https://185.72.147.26.sslip.io:8443`, `CORS_ORIGINS=https://itd-cinema.onrender.com,https://185.72.147.26.sslip.io`. Вход в админку с домена Render работает по токену `Authorization: Bearer` (хранится в `localStorage`), cookie оставлена как запасной вариант.
 - Прямые ссылки на `/media/...` формируются от `SELF_ORIGIN`.
-- VPS также отдаёт полный интерфейс по своему адресу (`https://<домен VPS>/`) и на запасном HTTPS-порту `8443` (`https://185.72.147.26.sslip.io:8443/`). Это рабочий обход, если провайдер блокирует `onrender.com` или порт 443; Caddy обслуживает оба порта с одним сертификатом.
+- VPS отдаёт полный интерфейс на основном рабочем HTTPS-порту `8443` (`https://185.72.147.26.sslip.io:8443/`) и на запасном порту `443` (`https://185.72.147.26.sslip.io/`). Если провайдер блокирует `onrender.com` или 443, сайт, админка, API и видео продолжают работать через `8443`. Caddy обслуживает оба порта с одним сертификатом.
 - Изменения frontend из GitHub автоматически попадают на Render, но backend на VPS нужно обновлять отдельно (исходники в `/opt/itd-cinema` и перезапуск `itd-cinema-web`). Например, для подгрузки старых сообщений чата недостаточно обновить только Render: endpoint `/api/public/chat/messages` и поле `chat.hasMore` должны быть и на VPS.
 
 ## Локальный запуск
@@ -50,14 +50,14 @@ npm run worker
 
 ## Развёртывание на сервере
 
-Требуется Debian/Ubuntu с systemd, root-доступ и свободные порты 80/443.
+Требуется Debian/Ubuntu с systemd, root-доступ и свободные порты 80/443 и 8443.
 
 ```bash
 # на сервере, из каталога с исходниками:
 DOMAIN=185.72.147.26.sslip.io FRONTEND_ORIGIN=https://itd-cinema.onrender.com bash deploy/install.sh
 ```
 
-Скрипт устанавливает Node.js, ffmpeg, yt-dlp, Caddy; создаёт пользователя `itdcinema`, каталоги `/opt/itd-cinema` и `/var/lib/itd-cinema`, systemd-сервисы `itd-cinema-web`, `itd-cinema-worker`, таймер бэкапов, настраивает Caddy с автоматическим HTTPS на портах 443 и 8443 и выводит данные администратора (также сохраняются в `/root/itd-cinema-admin.txt`).
+Скрипт устанавливает Node.js, ffmpeg, yt-dlp, Caddy; создаёт пользователя `itdcinema`, каталоги `/opt/itd-cinema` и `/var/lib/itd-cinema`, systemd-сервисы `itd-cinema-web`, `itd-cinema-worker`, таймер бэкапов, настраивает Caddy с автоматическим HTTPS на портах 443 и 8443 и выводит данные администратора (также сохраняются в `/root/itd-cinema-admin.txt`). По умолчанию `SELF_ORIGIN` создаётся как `https://<домен>:8443`, а `CORS_ORIGINS` дополнительно разрешает порт 443.
 
 После первого запуска пароль администратора удаляется из `/etc/itd-cinema/env`. Смените его в админке (раздел «Настройки»).
 
@@ -121,7 +121,7 @@ systemctl restart itd-cinema-worker
 | `CORS_ORIGINS` | Дополнительные разрешённые Origin через запятую | — |
 | `TRUST_PROXY` | Доверие к прокси для определения IP (`loopback`, `1`, `true`) | `loopback` |
 | `COOKIE_SAMESITE` | SameSite cookie админ-сессии (`lax`, `strict`, `none`) | `lax` |
-| `ITD_API_BASE` | Адрес VPS-API для `render.js` на Render | `https://185.72.147.26.sslip.io` |
+| `ITD_API_BASE` | Адрес VPS-API для `render.js` на Render | `https://185.72.147.26.sslip.io:8443` |
 | `HOST`, `PORT` | Адрес и порт web-процесса | `127.0.0.1`, `3000` |
 | `DATA_DIR` | Каталог данных | `./data` |
 | `ADMIN_USERNAME`, `ADMIN_PASSWORD` | Создание администратора при первом запуске | `admin`, случайный |

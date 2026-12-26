@@ -5,7 +5,7 @@ const https = require('https');
 
 function normalizeBaseUrl(value) {
     const raw = String(value || '').trim().replace(/\/+$/, '');
-    if (!raw) throw new Error('Укажите адрес сервера, например https://185.72.147.26.sslip.io');
+    if (!raw) throw new Error('Укажите адрес сервера, например https://185.72.147.26.sslip.io:8443');
     let url;
     try {
         url = new URL(raw);

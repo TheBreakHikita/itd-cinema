@@ -8,12 +8,13 @@ const request = require('supertest');
 const { ADMIN_PASSWORD, makeRuntime, insertMedia, insertScreening } = require('./helpers');
 
 const RENDER_ORIGIN = 'https://itd-cinema.onrender.com';
-const VPS_ORIGIN = 'https://185.72.147.26.sslip.io';
+const VPS_ORIGIN = 'https://185.72.147.26.sslip.io:8443';
+const LEGACY_VPS_ORIGIN = 'https://185.72.147.26.sslip.io';
 
 const SPLIT_ENV = {
     PUBLIC_ORIGIN: RENDER_ORIGIN,
     SELF_ORIGIN: VPS_ORIGIN,
-    CORS_ORIGINS: RENDER_ORIGIN,
+    CORS_ORIGINS: `${RENDER_ORIGIN},${LEGACY_VPS_ORIGIN}`,
     COOKIE_SAMESITE: 'none'
 };
 
@@ -100,6 +101,22 @@ test('Разделение Render+VPS: вход по Bearer-токену, CORS �
         assert.equal(evilState.status, 200);
         assert.equal(evilState.headers['access-control-allow-origin'], undefined);
 
+        const vpsState = await request(runtime.app)
+            .get('/api/public/state')
+            .set('Origin', VPS_ORIGIN);
+        assert.equal(vpsState.status, 200);
+        assert.equal(vpsState.headers['access-control-allow-origin'], VPS_ORIGIN);
+
+        const legacyVpsState = await request(runtime.app)
+            .get('/api/public/state')
+            .set('Origin', LEGACY_VPS_ORIGIN);
+        assert.equal(legacyVpsState.status, 200);
+        assert.equal(legacyVpsState.headers['access-control-allow-origin'], LEGACY_VPS_ORIGIN);
+
+        const configRes = await request(runtime.app).get('/config.js');
+        assert.equal(configRes.status, 200);
+        assert.match(configRes.text, /https:\/\/185\.72\.147\.26\.sslip\.io:8443/);
+
         const allowedPatch = await request(runtime.app)
             .patch('/api/admin/settings')
             .set('Origin', RENDER_ORIGIN)
@@ -152,6 +169,39 @@ test('Разделение Render+VPS: ссылки на видео и пост�
         assert.ok(item.posterUrl.startsWith(`${VPS_ORIGIN}/media/${mediaId}/poster.jpg`));
     } finally {
         await runtime.cleanup();
+    }
+});
+
+test('render.js: старый ITD_API_BASE без порта переводится на 8443', async () => {
+    const port = await getFreePort();
+    const child = spawn(process.execPath, [path.join(__dirname, '..', 'render.js')], {
+        cwd: path.join(__dirname, '..'),
+        env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', ITD_API_BASE: LEGACY_VPS_ORIGIN },
+        stdio: ['ignore', 'pipe', 'pipe']
+    });
+    try {
+        const base = `http://127.0.0.1:${port}`;
+        const health = await waitForHttp(`${base}/healthz`);
+        assert.equal(health.status, 200);
+        assert.equal(JSON.parse(health.body).apiBase, VPS_ORIGIN);
+
+        const config = await httpGet(`${base}/config.js`);
+        assert.equal(config.status, 200);
+        assert.match(config.body, /https:\/\/185\.72\.147\.26\.sslip\.io:8443/);
+        assert.doesNotMatch(config.body, /apiBase":"https:\/\/185\.72\.147\.26\.sslip\.io"/);
+    } finally {
+        child.kill();
+        await new Promise((resolve) => {
+            child.once('exit', resolve);
+            setTimeout(() => {
+                try {
+                    child.kill('SIGKILL');
+                } catch {
+                    // ignore
+                }
+                resolve();
+            }, 2000);
+        });
     }
 });
 

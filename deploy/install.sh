@@ -5,9 +5,11 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
 DOMAIN="${DOMAIN:-cino-itd.191.44.60.211.sslip.io}"
-ORIGIN="https://${DOMAIN}"
+SELF_ORIGIN="${SELF_ORIGIN:-https://${DOMAIN}:8443}"
+ORIGIN="${SELF_ORIGIN}"
 FRONTEND_ORIGIN="${FRONTEND_ORIGIN:-https://itd-cinema.onrender.com}"
 FRONTEND_ORIGIN="${FRONTEND_ORIGIN%/}"
+CORS_ORIGINS="${CORS_ORIGINS:-${FRONTEND_ORIGIN},https://${DOMAIN}}"
 APP_DIR="/opt/itd-cinema"
 DATA_DIR="/var/lib/itd-cinema"
 ETC_DIR="/etc/itd-cinema"
@@ -141,8 +143,8 @@ NODE_ENV=production
 HOST=127.0.0.1
 PORT=3000
 PUBLIC_ORIGIN=${FRONTEND_ORIGIN}
-SELF_ORIGIN=${ORIGIN}
-CORS_ORIGINS=${FRONTEND_ORIGIN}
+SELF_ORIGIN=${SELF_ORIGIN}
+CORS_ORIGINS=${CORS_ORIGINS}
 DATA_DIR=${DATA_DIR}
 TZ=Europe/Moscow
 HOME=${DATA_DIR}

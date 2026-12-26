@@ -8,10 +8,16 @@ const path = require('path');
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const DEFAULT_API_BASE = 'https://185.72.147.26.sslip.io';
-const API_BASE = String(process.env.ITD_API_BASE || DEFAULT_API_BASE)
-    .trim()
-    .replace(/\/+$/, '');
+const DEFAULT_API_BASE = 'https://185.72.147.26.sslip.io:8443';
+const LEGACY_API_BASE = 'https://185.72.147.26.sslip.io';
+
+function normalizeApiBase(value) {
+    const base = String(value || '').trim().replace(/\/+$/, '');
+    if (base === LEGACY_API_BASE) return DEFAULT_API_BASE;
+    return base;
+}
+
+const API_BASE = normalizeApiBase(process.env.ITD_API_BASE || DEFAULT_API_BASE);
 
 const MIME = {
     '.html': 'text/html; charset=utf-8',

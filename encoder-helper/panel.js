@@ -52,7 +52,7 @@ function pageHtml() {
         <p class="muted">В админке откройте «Настройки» → «Кодирование на внешних компьютерах», нажмите «Подключить компьютер» и введите код сюда.</p>
         <div class="row">
             <label class="grow">Адрес VPS
-                <input id="server-url" type="url" placeholder="https://185.72.147.26.sslip.io">
+                <input id="server-url" type="url" placeholder="https://185.72.147.26.sslip.io:8443">
             </label>
             <label class="grow">Имя компьютера
                 <input id="encoder-name" type="text" maxlength="80" placeholder="Мой ПК">
