@@ -3775,3 +3775,14 @@ body.viewer-page.keyboard-open .chat-messages {
         transition: none;
     }
 }
+
+/* ===== Снег на сайте ===== */
+.snow-canvas {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+    pointer-events: none;
+    z-index: 1400;
+}

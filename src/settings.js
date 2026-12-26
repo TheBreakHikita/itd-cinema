@@ -18,7 +18,8 @@ const DEFAULTS = {
     ads_once_per_day: 'false',
     intros_once_per_day: 'false',
     viewer_limit: '0',
-    ip_viewer_limit: '2'
+    ip_viewer_limit: '2',
+    snow_enabled: 'true'
 };
 
 const KEY_MAP = {
@@ -41,7 +42,8 @@ const KEY_MAP = {
     adsOncePerDay: 'ads_once_per_day',
     introsOncePerDay: 'intros_once_per_day',
     viewerLimit: 'viewer_limit',
-    ipViewerLimit: 'ip_viewer_limit'
+    ipViewerLimit: 'ip_viewer_limit',
+    snowEnabled: 'snow_enabled'
 };
 
 function getRawSettings(db) {
@@ -109,7 +111,8 @@ function getSettings(db) {
         adsOncePerDay: raw.ads_once_per_day === 'true',
         introsOncePerDay: raw.intros_once_per_day === 'true',
         viewerLimit: Number.isFinite(viewerLimit) ? Math.max(0, Math.min(100000, Math.trunc(viewerLimit))) : 0,
-        ipViewerLimit: Number.isFinite(ipViewerLimit) ? Math.max(0, Math.min(1000, Math.trunc(ipViewerLimit))) : 2
+        ipViewerLimit: Number.isFinite(ipViewerLimit) ? Math.max(0, Math.min(1000, Math.trunc(ipViewerLimit))) : 2,
+        snowEnabled: raw.snow_enabled === 'true'
     };
 }
 
@@ -121,7 +124,8 @@ function getPublicSettings(db) {
         timezone: s.timezone,
         chatEnabled: s.chatEnabled,
         chatSlowModeSec: s.chatSlowModeSec,
-        autoStartGraceMin: s.autoStartGraceMin
+        autoStartGraceMin: s.autoStartGraceMin,
+        snowEnabled: s.snowEnabled
     };
 }
 
@@ -137,7 +141,8 @@ function serializeSetting(key, value) {
         key === 'shuffle_ads' ||
         key === 'shuffle_intros' ||
         key === 'ads_once_per_day' ||
-        key === 'intros_once_per_day'
+        key === 'intros_once_per_day' ||
+        key === 'snow_enabled'
     ) {
         return value ? 'true' : 'false';
     }

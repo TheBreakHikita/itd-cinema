@@ -213,6 +213,7 @@
     const autoGraceInput = $('#auto-grace-input');
     const viewerLimitInput = $('#viewer-limit-input');
     const ipViewerLimitInput = $('#ip-viewer-limit-input');
+    const snowEnabled = $('#snow-enabled');
     const externalEncodingEnabled = $('#external-encoding-enabled');
     const pairingCodeBtn = $('#pairing-code-btn');
     const pairingCodeBox = $('#pairing-code-box');
@@ -3314,6 +3315,7 @@
         autoGraceInput.value = String(s.autoStartGraceMin);
         if (viewerLimitInput) viewerLimitInput.value = String(Number(s.viewerLimit) || 0);
         if (ipViewerLimitInput) ipViewerLimitInput.value = String(Number(s.ipViewerLimit) || 0);
+        if (snowEnabled) snowEnabled.checked = s.snowEnabled !== false;
         if (externalEncodingEnabled) externalEncodingEnabled.checked = Boolean(s.externalEncodingEnabled);
         if (introShuffle) introShuffle.checked = Boolean(s.shuffleIntros);
         if (introOnceDay) introOnceDay.checked = Boolean(s.introsOncePerDay);
@@ -3424,6 +3426,7 @@
                     autoStartGraceMin: grace,
                     viewerLimit,
                     ipViewerLimit,
+                    snowEnabled: snowEnabled ? snowEnabled.checked : true,
                     externalEncodingEnabled: externalEncodingEnabled ? externalEncodingEnabled.checked : false
                 }
             });

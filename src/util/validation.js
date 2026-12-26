@@ -218,6 +218,7 @@ const settingsPatchSchema = z.object({
     shuffleIntros: booleanField.optional(),
     adsOncePerDay: booleanField.optional(),
     introsOncePerDay: booleanField.optional(),
+    snowEnabled: booleanField.optional(),
     bannedWords: z.preprocess((value) => {
         if (typeof value === 'string') {
             return value

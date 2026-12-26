@@ -7,10 +7,11 @@
     <meta name="robots" content="noindex, nofollow">
     <title>Админ-панель — ИТД Cinema</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="/style.css?v=20261226-1">
+    <link rel="stylesheet" href="/style.css?v=20261226-2">
     <script src="/config.js"></script>
     <script src="/js/common.js?v=20261226-1" defer></script>
-    <script src="/js/admin.js?v=20261226-2" defer></script>
+    <script src="/js/snow.js?v=20261226-1" defer></script>
+    <script src="/js/admin.js?v=20261226-3" defer></script>
 </head>
 <body class="admin-page">
     <header class="topbar">
@@ -612,6 +613,11 @@
                                 </label>
                             </div>
                             <p class="muted small">Когда лимит зрителей заполнен или с одного IP открыто слишком много вкладок, новые зрители попадают на страницу очереди в зал и не загружают видео. Администратор не ограничивается.</p>
+                            <label class="checkbox-field">
+                                <input type="checkbox" id="snow-enabled">
+                                <span>Снег на сайте</span>
+                            </label>
+                            <p class="muted small">Снежинки идут на всех страницах и плавно исчезают, пока идёт сеанс. После окончания показа снег возвращается.</p>
                             <div class="button-row">
                                 <button class="btn btn-primary" type="submit">Сохранить настройки</button>
                             </div>
