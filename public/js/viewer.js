@@ -46,6 +46,8 @@
     const countdownPosterPlaceholder = $('#countdown-poster-placeholder');
     const countdownTitle = $('#countdown-title');
     const countdownWhen = $('#countdown-when');
+    const countdownWhenMain = $('#countdown-when-main');
+    const countdownZone = $('#countdown-zone');
     const countdownRemaining = $('#countdown-remaining');
     const autoplayGate = $('#autoplay-gate');
     const videoLoading = $('#video-loading');
@@ -429,6 +431,10 @@
 
     function isTouchPrimary() {
         return Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    }
+
+    function isFinePointer() {
+        return Boolean(window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches);
     }
 
     function isMobilePortraitChat() {
@@ -1053,6 +1059,7 @@
             controlsHideTimer = null;
             if (!shouldAutoHideControls()) return;
             videoWrap.classList.remove('controls-visible');
+            if (isFinePointer()) videoWrap.classList.add('cursor-hidden');
         }, PLAYER_CONTROLS_HIDE_MS);
     }
 
@@ -1061,9 +1068,11 @@
         playerControls.classList.toggle('hidden', !active);
         if (!active) {
             videoWrap.classList.remove('controls-visible');
+            videoWrap.classList.remove('cursor-hidden');
             clearControlsHideTimer();
         }
         const paused = localPaused || !active || !desired || !desired.isPlaying || (!isStaleActiveSource() && activeVideo.paused);
+        if (paused) videoWrap.classList.remove('cursor-hidden');
         playerControls.dataset.paused = String(Boolean(paused));
         const canToggle = active && Boolean(desired && desired.isPlaying);
         playPauseBtn.disabled = !canToggle && !localPaused;
@@ -1075,6 +1084,7 @@
     function showPlayerControls({ autoHide = true } = {}) {
         if (!isPlaybackActive()) return;
         playerControls.classList.remove('hidden');
+        videoWrap.classList.remove('cursor-hidden');
         videoWrap.classList.add('controls-visible');
         clearControlsHideTimer();
         if (autoHide) scheduleControlsHide();
@@ -1339,18 +1349,30 @@
         }
     }
 
-    function timezoneShortLabel() {
-        const timeZone = settings.timezone || 'Europe/Moscow';
+    function timezoneOffsetLabel(timeZone, targetMs) {
         try {
             const parts = new Intl.DateTimeFormat('ru-RU', {
                 timeZone,
-                timeZoneName: 'short'
-            }).formatToParts(new Date());
+                timeZoneName: 'shortOffset'
+            }).formatToParts(new Date(targetMs));
             const part = parts.find((item) => item.type === 'timeZoneName');
-            return part ? part.value.toLocaleLowerCase('ru-RU').replace(/\./g, '').trim() : '';
+            const raw = part ? String(part.value || '') : '';
+            if (/^GMT$/i.test(raw)) return 'UTC+0';
+            const match = raw.match(/GMT([+-])(\d{1,2})(?::(\d{2}))?/i);
+            if (!match) return '';
+            const hours = String(Number(match[2]));
+            const minutes = match[3] && match[3] !== '00' ? `:${match[3]}` : '';
+            return `UTC${match[1]}${hours}${minutes}`;
         } catch {
             return '';
         }
+    }
+
+    function formatTimezoneNote(timeZone, targetMs) {
+        const zone = timeZone || 'Europe/Moscow';
+        if (zone === 'Europe/Moscow') return 'МСК +3 (московский часовой пояс)';
+        const offset = timezoneOffsetLabel(zone, targetMs);
+        return offset ? `${offset} (часовой пояс сеанса)` : 'часовой пояс сеанса';
     }
 
     function formatCountdownWhen(targetMs, nowMs) {
@@ -1390,8 +1412,42 @@
                 minute: '2-digit'
             }).format(new Date(targetMs));
         }
-        const zone = timezoneShortLabel();
-        return `${dayLabel} в ${timeLabel}${zone ? ` ${zone}` : ''}`;
+        return {
+            dayLabel,
+            timeLabel,
+            zoneLabel: formatTimezoneNote(timeZone, targetMs)
+        };
+    }
+
+    function renderCountdownWhen(targetMs, nowMs) {
+        if (!countdownWhen) return;
+        const parts = formatCountdownWhen(targetMs, nowMs);
+        if (countdownWhenMain) {
+            countdownWhenMain.textContent = `${parts.dayLabel} в `;
+            const timeNode = document.createElement('span');
+            timeNode.className = 'countdown-time';
+            timeNode.textContent = parts.timeLabel;
+            countdownWhenMain.appendChild(timeNode);
+        } else {
+            countdownWhen.textContent = `${parts.dayLabel} в ${parts.timeLabel}`;
+        }
+        if (countdownZone) {
+            countdownZone.textContent = parts.zoneLabel;
+            countdownZone.classList.toggle('hidden', !parts.zoneLabel);
+        }
+    }
+
+    function setCountdownWhenStatus(text) {
+        if (!countdownWhen) return;
+        if (countdownWhenMain) {
+            countdownWhenMain.textContent = text;
+        } else {
+            countdownWhen.textContent = text;
+        }
+        if (countdownZone) {
+            countdownZone.textContent = '';
+            countdownZone.classList.add('hidden');
+        }
     }
 
     function updateCountdownUi() {
@@ -1414,9 +1470,9 @@
         if (countdownTitle) countdownTitle.textContent = next.title || 'Сеанс';
         if (countdownWhen) {
             if (remaining <= 0) {
-                countdownWhen.textContent = next.autoStart ? 'Начинаем показ…' : 'Ожидайте начало сеанса';
+                setCountdownWhenStatus(next.autoStart ? 'Начинаем показ…' : 'Ожидайте начало сеанса');
             } else {
-                countdownWhen.textContent = formatCountdownWhen(startsAt, now);
+                renderCountdownWhen(startsAt, now);
             }
         }
         if (countdownRemaining) countdownRemaining.textContent = `До начала: ${formatCountdown(remaining)}`;
@@ -1850,6 +1906,7 @@
         setTimeout(() => showPlayerControls(), 0);
     });
     videoWrap.addEventListener('mouseenter', () => showPlayerControls());
+    videoWrap.addEventListener('pointerleave', () => videoWrap.classList.remove('cursor-hidden'));
 
     if (window.visualViewport) {
         window.visualViewport.addEventListener('resize', scheduleViewportSync);

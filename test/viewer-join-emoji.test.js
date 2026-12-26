@@ -21,5 +21,5 @@ test('viewer.js проверяет смайлик из ответа user:join ч
 
 test('index.html подключает актуальную версию viewer.js', () => {
     const indexSource = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-    assert.match(indexSource, /\/js\/viewer\.js\?v=20261226-3/);
+    assert.match(indexSource, /\/js\/viewer\.js\?v=20261226-4/);
 });
