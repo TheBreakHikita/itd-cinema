@@ -874,7 +874,7 @@
                 }
                 nickname = res.nickname || clean;
                 const repliedEmoji = res.emoji === undefined ? playerEmoji : res.emoji;
-                playerEmoji = KNOWN_EMOJIS.has(repliedEmoji) ? repliedEmoji : '';
+                playerEmoji = isValidEmoji(repliedEmoji) ? repliedEmoji : '';
                 localStorage.setItem('sync_cinema_nickname', nickname);
                 persistPlayerEmoji();
                 updateEmojiButton();
