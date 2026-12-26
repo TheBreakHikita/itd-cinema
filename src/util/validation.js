@@ -243,8 +243,16 @@ const seekSchema = z.object({
     positionSec: z.coerce.number().finite().min(0).max(24 * 60 * 60)
 });
 
+const GUEST_NICKNAME_RE = /^[\p{Script=Cyrillic}A-Za-z0-9]+$/u;
+const GUEST_NICKNAME_RULE = 'Ник может содержать только кириллицу, латиницу и цифры';
+
 const registerSchema = z.object({
-    nickname: z.string().trim().min(1).max(32),
+    nickname: z
+        .string()
+        .trim()
+        .min(1, 'Введите ник')
+        .max(32, 'Ник должен быть не длиннее 32 символов')
+        .regex(GUEST_NICKNAME_RE, GUEST_NICKNAME_RULE),
     emoji: z
         .preprocess((value) => {
             if (value === undefined || value === null) return null;

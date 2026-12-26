@@ -322,7 +322,7 @@ test('Socket.IO: уведомление о муте, запрет чата, ба
 
         const restored = await connectSocket(url, { extraHeaders: { 'X-Forwarded-For': ip } });
         clients.push(restored);
-        assert.equal((await emitAck(restored, 'user:join', { nickname: 'Снова в зале' })).ok, true);
+        assert.equal((await emitAck(restored, 'user:join', { nickname: 'СноваВзале' })).ok, true);
     } finally {
         for (const client of clients) {
             try {

@@ -19,7 +19,7 @@ const {
     addChatMessage,
     listChatMessages
 } = require('../src/chat');
-const { recordVisitor, listVisitors } = require('../src/visitors');
+const { recordVisitor, listVisitors, deleteVisitor, clearVisitors } = require('../src/visitors');
 const { ADMIN_PASSWORD, makeRuntime, insertMedia, insertScreening } = require('./helpers');
 
 function localInput(ms) {
@@ -44,6 +44,20 @@ test('Эмодзи: 🛩️, составные и тона кожи прини�
     assert.equal(adPatchSchema.safeParse({ emoji: '🏳️‍🌈' }).success, true);
     assert.equal(adPatchSchema.safeParse({ emoji: 'просто текст' }).success, false);
     assert.equal(registerSchema.safeParse({ nickname: 'Аня', emoji: '🛩️' }).success, true);
+});
+
+test('Ник гостя: только кириллица, латиница и цифры', () => {
+    for (const nickname of ['Аня', 'Ivan', 'Гость123', 'ЁжикЁ', 'User2026', 'Я123abc']) {
+        const parsed = registerSchema.safeParse({ nickname });
+        assert.equal(parsed.success, true, `должен приниматься ник ${nickname}`);
+    }
+    for (const nickname of ['Аня!', 'Аня Борис', '😀', '', '   ', 'Аня-Борис', 'Аня_Борис', 'a'.repeat(33), 'Аня\tБорис']) {
+        const parsed = registerSchema.safeParse({ nickname });
+        assert.equal(parsed.success, false, `не должен приниматься ник ${JSON.stringify(nickname)}`);
+    }
+    const withSpaces = registerSchema.safeParse({ nickname: '  Аня  ' });
+    assert.equal(withSpaces.success, true);
+    assert.equal(withSpaces.data.nickname, 'Аня');
 });
 
 test('Афиша: запись без фильма создаётся, видна публично, не запускается и потом превращается в сеанс', async () => {
@@ -293,6 +307,50 @@ test('Пользователи: сохраняются IP, ник и смайл�
         assert.equal(res.body.total, 1);
         assert.equal(res.body.items[0].nickname, 'Борис');
         assert.equal(res.body.items[0].emoji, '🎬');
+    } finally {
+        await runtime.cleanup();
+    }
+});
+
+test('Пользователи: удаление записи и очистка всех через API', async () => {
+    const runtime = await makeRuntime();
+    try {
+        const unauthDelete = await request(runtime.app).delete('/api/admin/visitors/1');
+        assert.equal(unauthDelete.status, 401);
+        const unauthClear = await request(runtime.app).post('/api/admin/visitors/clear');
+        assert.equal(unauthClear.status, 401);
+
+        const v1 = recordVisitor(runtime.db, { ip: '198.51.100.8', nickname: 'Аня', emoji: '🍿', now: 1000 });
+        const v2 = recordVisitor(runtime.db, { ip: '198.51.100.9', nickname: 'Борис', emoji: '🎬', now: 2000 });
+        assert.ok(v1 && v1.id);
+        assert.ok(v2 && v2.id);
+
+        const agent = request.agent(runtime.app);
+        await login(agent);
+
+        const del = await agent.delete(`/api/admin/visitors/${v1.id}`);
+        assert.equal(del.status, 200);
+        assert.equal(del.body.ok, true);
+
+        const missing = await agent.delete(`/api/admin/visitors/${v1.id}`);
+        assert.equal(missing.status, 404);
+
+        const afterDelete = await agent.get('/api/admin/visitors');
+        assert.equal(afterDelete.status, 200);
+        assert.equal(afterDelete.body.total, 1);
+        assert.equal(afterDelete.body.items[0].id, v2.id);
+
+        const cleared = await agent.post('/api/admin/visitors/clear');
+        assert.equal(cleared.status, 200);
+        assert.equal(cleared.body.ok, true);
+        assert.equal(cleared.body.removed, 1);
+
+        const empty = await agent.get('/api/admin/visitors');
+        assert.equal(empty.body.total, 0);
+        assert.deepEqual(empty.body.items, []);
+
+        assert.equal(deleteVisitor(runtime.db, 999999), false);
+        assert.equal(clearVisitors(runtime.db), 0);
     } finally {
         await runtime.cleanup();
     }

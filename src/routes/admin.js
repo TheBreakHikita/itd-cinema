@@ -36,7 +36,7 @@ const { updateAd, reorderAds, getAdRow } = require('../ads');
 const { MAX_POSTER_IMAGE_BYTES } = require('../afisha');
 const { getRequestIp } = require('../ip');
 const { listChatMessages, deleteChatMessage, clearChatMessages } = require('../chat');
-const { listVisitors } = require('../visitors');
+const { listVisitors, deleteVisitor, clearVisitors } = require('../visitors');
 
 function isYoutubeUrl(raw) {
     let url;
@@ -1125,6 +1125,23 @@ function createAdminRouter({
             onlineIps
         });
         res.json(data);
+    });
+
+    router.delete(
+        '/visitors/:id',
+        asyncHandler(async (req, res) => {
+            const id = parseId(req.params.id);
+            const removed = deleteVisitor(db, id);
+            if (!removed) throw new HttpError(404, 'VISITOR_NOT_FOUND', 'Пользователь не найден');
+            bus.emit('admin:refresh');
+            res.json({ ok: true });
+        })
+    );
+
+    router.post('/visitors/clear', (req, res) => {
+        const removed = clearVisitors(db);
+        bus.emit('admin:refresh');
+        res.json({ ok: true, removed });
     });
 
     // --- Чат ---

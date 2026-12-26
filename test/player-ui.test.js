@@ -10,7 +10,7 @@ const viewerSource = fs.readFileSync(path.join(publicDir, 'js', 'viewer.js'), 'u
 
 test('index.html подключает обновлённые style.css и viewer.js', () => {
     assert.match(indexSource, /\/style\.css\?v=20261226-4/);
-    assert.match(indexSource, /\/js\/viewer\.js\?v=20261226-4/);
+    assert.match(indexSource, /\/js\/viewer\.js\?v=20261226-5/);
 });
 
 test('кнопка отправки чата использует стрелку вверх вместо бумажного самолётика', () => {

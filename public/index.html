@@ -11,7 +11,7 @@
     <link rel="stylesheet" href="/style.css?v=20261226-4">
     <script src="/js/common.js?v=20261226-1" defer></script>
     <script src="/js/emoji-data.js?v=20261226-1" defer></script>
-    <script src="/js/viewer.js?v=20261226-4" defer></script>
+    <script src="/js/viewer.js?v=20261226-5" defer></script>
 </head>
 <body class="viewer-page">
     <header class="topbar">
@@ -42,8 +42,9 @@
                 <button id="emoji-picker-btn" class="emoji-picker-btn" type="button" aria-label="Выбрать смайлик" aria-haspopup="dialog" aria-expanded="false" title="Выбрать смайлик">
                     <span id="emoji-picker-value" aria-hidden="true">🙂</span>
                 </button>
-                <input type="text" id="nickname-input" placeholder="Ваш ник" maxlength="32" autocomplete="nickname" required>
+                <input type="text" id="nickname-input" placeholder="Ваш ник" maxlength="32" autocomplete="nickname" title="Только кириллица, латиница и цифры" required>
             </div>
+            <p class="muted small">Только кириллица, латиница и цифры.</p>
             <div id="emoji-picker" class="emoji-picker hidden" role="dialog" aria-label="Выбор смайлика">
                 <div class="emoji-picker-head">
                     <input type="search" id="emoji-search" placeholder="Поиск смайлика" maxlength="60" aria-label="Поиск смайлика" autocomplete="off">

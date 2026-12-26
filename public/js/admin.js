@@ -53,6 +53,7 @@
     const visitorsCount = $('#visitors-count');
     const visitorsSearch = $('#visitors-search');
     const visitorsMoreBtn = $('#visitors-more-btn');
+    const visitorsClearBtn = $('#visitors-clear-btn');
     const restrictionsList = $('#restrictions-list');
     const restrictionsCount = $('#restrictions-count');
     const manualIp = $('#manual-ip');
@@ -420,6 +421,9 @@
         if (visitorsCount) {
             visitorsCount.textContent = `${visitorsTotal} чел.`;
         }
+        if (visitorsClearBtn) {
+            visitorsClearBtn.disabled = visitorsTotal === 0;
+        }
         if (!visitorsItems.length) {
             visitorsList.appendChild(emptyRow(5, 'Сохранённых пользователей пока нет'));
             if (visitorsMoreBtn) visitorsMoreBtn.classList.add('hidden');
@@ -462,6 +466,14 @@
                 actions.appendChild(makeIpButton('Замутить', 'mute', ip));
                 actions.appendChild(makeIpButton('Забанить', 'ban', ip, 'btn btn-danger btn-small'));
             }
+            const deleteBtn = makeButton('Удалить', {
+                action: 'delete-visitor',
+                className: 'btn btn-danger btn-small'
+            });
+            deleteBtn.dataset.visitorId = String(visitor.id);
+            deleteBtn.dataset.nickname = visitor.nickname || '';
+            deleteBtn.dataset.ip = ip;
+            actions.appendChild(deleteBtn);
             tdActions.appendChild(actions);
             tr.append(tdNick, tdIp, tdSeen, tdStatus, tdActions);
             visitorsList.appendChild(tr);
@@ -1124,15 +1136,54 @@
         }
     }
 
+    async function deleteVisitorEntry(id, nickname, ip) {
+        if (!id) return;
+        const label = nickname ? `«${nickname}»` : 'без ника';
+        const ipPart = ip ? ` (IP ${ip})` : '';
+        if (!confirm(`Удалить запись пользователя ${label}${ipPart}? Муты и баны не снимутся.`)) return;
+        try {
+            await api(`/api/admin/visitors/${encodeURIComponent(id)}`, { method: 'DELETE' });
+            visitorsItems = visitorsItems.filter((item) => String(item.id) !== String(id));
+            visitorsTotal = Math.max(0, visitorsTotal - 1);
+            renderVisitors();
+            showToast('Запись пользователя удалена', 'success');
+            loadVisitors();
+        } catch (err) {
+            await handleError(err, 'Не удалось удалить запись пользователя');
+        }
+    }
+
+    async function clearAllVisitors() {
+        if (!visitorsTotal) return;
+        const question = `Удалить все записи пользователей? Всего: ${visitorsTotal}. Муты, баны и сообщения чата останутся.`;
+        if (!confirm(question)) return;
+        try {
+            const res = await api('/api/admin/visitors/clear', { method: 'POST' });
+            visitorsItems = [];
+            visitorsTotal = 0;
+            visitorsLimit = 50;
+            renderVisitors();
+            showToast(`Удалено записей: ${Number(res && res.removed) || 0}`, 'success');
+            loadVisitors();
+        } catch (err) {
+            await handleError(err, 'Не удалось очистить пользователей');
+        }
+    }
+
     function onRestrictionTableClick(e) {
         const btn = e.target.closest('button[data-action]');
         if (!btn) return;
+        if (btn.dataset.action === 'delete-visitor') {
+            deleteVisitorEntry(btn.dataset.visitorId, btn.dataset.nickname, btn.dataset.ip);
+            return;
+        }
         applyRestrictionAction(btn.dataset.action, btn.dataset.ip);
     }
 
     usersList.addEventListener('click', onRestrictionTableClick);
     if (visitorsList) visitorsList.addEventListener('click', onRestrictionTableClick);
     restrictionsList.addEventListener('click', onRestrictionTableClick);
+    if (visitorsClearBtn) visitorsClearBtn.addEventListener('click', clearAllVisitors);
 
     restrictionDuration.addEventListener('change', () => {
         restrictionCustom.classList.toggle('hidden', restrictionDuration.value !== 'custom');

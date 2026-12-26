@@ -1,4 +1,4 @@
-__DOMAIN__ {
+(common) {
     encode zstd gzip
 
     header {
@@ -14,9 +14,24 @@ __DOMAIN__ {
             flush_interval -1
         }
     }
+}
+
+__DOMAIN__ {
+    import common
 
     log {
         output file /var/log/caddy/itd-cinema-access.log {
+            roll_size 50mb
+            roll_keep 5
+        }
+    }
+}
+
+https://__DOMAIN__:8443 {
+    import common
+
+    log {
+        output file /var/log/caddy/itd-cinema-access-8443.log {
             roll_size 50mb
             roll_keep 5
         }

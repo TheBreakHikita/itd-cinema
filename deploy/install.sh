@@ -251,6 +251,7 @@ if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: a
     ufw allow 22/tcp >/dev/null || true
     ufw allow 80/tcp >/dev/null || true
     ufw allow 443/tcp >/dev/null || true
+    ufw allow 8443/tcp >/dev/null || true
 fi
 
 apt-get clean >/dev/null 2>&1 || true

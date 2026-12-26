@@ -10,7 +10,7 @@
     <link rel="stylesheet" href="/style.css?v=20261226-1">
     <script src="/config.js"></script>
     <script src="/js/common.js?v=20261226-1" defer></script>
-    <script src="/js/admin.js?v=20261226-1" defer></script>
+    <script src="/js/admin.js?v=20261226-2" defer></script>
 </head>
 <body class="admin-page">
     <header class="topbar">
@@ -116,7 +116,10 @@
                 <div class="panel">
                     <div class="panel-head">
                         <h2>Пользователи сайта</h2>
-                        <span id="visitors-count" class="muted small"></span>
+                        <div class="row-actions">
+                            <span id="visitors-count" class="muted small"></span>
+                            <button id="visitors-clear-btn" class="btn btn-danger btn-small" type="button" disabled>Очистить всех</button>
+                        </div>
                     </div>
                     <div class="form-row visitors-search-row">
                         <label class="field">
@@ -124,7 +127,7 @@
                             <input type="search" id="visitors-search" maxlength="100" placeholder="Например, 203.0.113.10 или Аня" autocomplete="off">
                         </label>
                     </div>
-                    <p class="muted small">Сохраняются все, кто когда-либо входил в зал: IP, ник и смайлик. Можно замутить или забанить даже после выхода.</p>
+                    <p class="muted small">Сохраняются все, кто когда-либо входил в зал: IP, ник и смайлик. Можно замутить или забанить даже после выхода. Удаление и очистка убирают только записи истории — муты, баны и сообщения чата остаются.</p>
                     <div class="table-wrap">
                         <table class="data-table">
                             <thead>

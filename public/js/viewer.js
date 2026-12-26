@@ -88,6 +88,18 @@
         /^(?:\p{Extended_Pictographic}|\p{Emoji_Presentation}|\p{Emoji_Modifier}|\p{Emoji_Component}|[\u200D\uFE0F\uFE0E\u20E3]|[\u{1F1E6}-\u{1F1FF}]|[\u{E0020}-\u{E007F}])+$/u;
     const EMOJI_HAS_PICTURE_RE = /[\p{Extended_Pictographic}\p{Regional_Indicator}]/u;
     const KEYCAP_RE = /[0-9#*]\uFE0F?\u20E3/u;
+    const NICKNAME_RE = /^[\p{Script=Cyrillic}A-Za-z0-9]+$/u;
+    const NICKNAME_STRIP_RE = /[^\p{Script=Cyrillic}A-Za-z0-9]/gu;
+    const NICKNAME_ERROR = 'Ник может содержать только кириллицу, латиницу и цифры';
+
+    function sanitizeNickname(value) {
+        return String(value || '').replace(NICKNAME_STRIP_RE, '').slice(0, 32);
+    }
+
+    function isValidNickname(value) {
+        const nick = String(value || '').trim();
+        return nick.length > 0 && nick.length <= 32 && NICKNAME_RE.test(nick);
+    }
     const emojiSegmenter =
         typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
             ? new Intl.Segmenter('ru', { granularity: 'grapheme' })
@@ -813,6 +825,10 @@
         const clean = String(nick || '').trim().slice(0, 32);
         if (!clean) {
             showLoginOverlay('Пожалуйста, введите ник');
+            return;
+        }
+        if (!isValidNickname(clean)) {
+            showLoginOverlay(NICKNAME_ERROR);
             return;
         }
         if (!socket.connected) {
@@ -1940,7 +1956,23 @@
         location.reload();
     });
 
-    nicknameInput.addEventListener('input', hideLoginError);
+    function handleNicknameInput() {
+        const raw = nicknameInput.value;
+        const clean = sanitizeNickname(raw);
+        if (raw !== clean) {
+            const caret = typeof nicknameInput.selectionStart === 'number' ? nicknameInput.selectionStart : raw.length;
+            const nextCaret = sanitizeNickname(raw.slice(0, caret)).length;
+            nicknameInput.value = clean;
+            try {
+                nicknameInput.setSelectionRange(nextCaret, nextCaret);
+            } catch {
+                // ignore older browsers
+            }
+        }
+        hideLoginError();
+    }
+
+    nicknameInput.addEventListener('input', handleNicknameInput);
     banRefreshBtn.addEventListener('click', () => location.reload());
 
     // --- Чат ---
@@ -2152,7 +2184,7 @@
         videoWrap.classList.remove('is-active');
         const hasSavedNickname = Boolean(nickname);
         if (hasSavedNickname) {
-            nicknameInput.value = nickname;
+            nicknameInput.value = sanitizeNickname(nickname);
             document.documentElement.classList.add('has-saved-nick');
             loginOverlay.classList.add('hidden');
             showRoom();

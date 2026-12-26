@@ -72,6 +72,13 @@ test('Socket.IO: присутствие, чат, модерация, роли и
         const badJoin = await emitAck(viewer1, 'user:join', { nickname: '   ' });
         assert.equal(badJoin.ok, false);
 
+        const badSymbols = await emitAck(viewer1, 'user:join', { nickname: 'Аня!' });
+        assert.equal(badSymbols.ok, false);
+        assert.match(badSymbols.error, /кириллицу, латиницу и цифры/);
+
+        const badSpace = await emitAck(viewer1, 'user:join', { nickname: 'Аня Борис' });
+        assert.equal(badSpace.ok, false);
+
         const adminUsersPromise = waitForEvent(admin, 'admin:users');
         const join1 = await emitAck(viewer1, 'user:join', { nickname: 'Аня' });
         assert.deepEqual(join1, { ok: true, nickname: 'Аня' });

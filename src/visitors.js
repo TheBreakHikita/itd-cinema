@@ -54,4 +54,14 @@ function listVisitors(db, { search = '', limit = 100, offset = 0, onlineIps = ne
     };
 }
 
-module.exports = { recordVisitor, listVisitors };
+function deleteVisitor(db, id) {
+    const info = db.prepare('DELETE FROM visitors WHERE id = ?').run(Number(id));
+    return Number(info.changes) > 0;
+}
+
+function clearVisitors(db) {
+    const info = db.prepare('DELETE FROM visitors').run();
+    return Number(info.changes) || 0;
+}
+
+module.exports = { recordVisitor, listVisitors, deleteVisitor, clearVisitors };
