@@ -11,7 +11,8 @@
     "helper": "node encoder-helper/helper.js",
     "test": "node --test \"test/*.test.js\"",
     "check": "node scripts/check.js",
-    "build:emoji": "node scripts/build-emoji-data.js"
+    "build:emoji": "node scripts/build-emoji-data.js",
+    "pages:build": "node scripts/build-pages.js"
   },
   "engines": {
     "node": ">=20"

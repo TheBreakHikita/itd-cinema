@@ -22,13 +22,14 @@
 
 Node.js 20+ (рекомендуется 22 LTS), Express, Socket.IO, SQLite (`better-sqlite3`), `ffmpeg`/`ffprobe`, `yt-dlp`, Caddy (reverse proxy + HTTPS), systemd.
 
-## Схема «Render + VPS»
+## Схема «GitHub Pages + VPS»
 
-- **Render** (бесплатный Web Service, без диска) запускает `render.js` (`npm start`): раздаёт только `public/` и отдаёт `/config.js` с адресом API из переменной `ITD_API_BASE` (по умолчанию `https://185.72.147.26.sslip.io:8443`). Базы и фильмов на Render нет.
-- **VPS** запускает полный backend (`server.js` + `src/worker.js`): API, Socket.IO, SQLite, медиатека, ffmpeg/yt-dlp и раздачу `/media`. В `/etc/itd-cinema/env` задаются `PUBLIC_ORIGIN=<адрес Render>`, `SELF_ORIGIN=https://185.72.147.26.sslip.io:8443`, `CORS_ORIGINS=https://itd-cinema.onrender.com,https://185.72.147.26.sslip.io`. Вход в админку с домена Render работает по токену `Authorization: Bearer` (хранится в `localStorage`), cookie оставлена как запасной вариант.
+- **GitHub Pages** — основной фронтенд: `https://thebreakhikita.github.io/` (репозиторий `TheBreakHikita/TheBreakHikita.github.io`, ветка `main`, корень). Собирается из `public/` командой `npm run pages:build`; `config.js` в сборке содержит `apiBase` VPS (по умолчанию `https://185.72.147.26.sslip.io:8443`). Базы и фильмов на GitHub Pages нет. Адрес открывается по обычному HTTPS без порта.
+- **VPS** запускает полный backend (`server.js` + `src/worker.js`): API, Socket.IO, SQLite, медиатека, ffmpeg/yt-dlp и раздачу `/media`. В `/etc/itd-cinema/env` задаются `SELF_ORIGIN=https://185.72.147.26.sslip.io:8443` и `CORS_ORIGINS` с адресом GitHub Pages, Render и запасным адресом VPS. Вход в админку с домена GitHub Pages работает по токену `Authorization: Bearer` (хранится в `localStorage`), cookie оставлена как запасной вариант.
+- **Render** (`https://itd-cinema.onrender.com/`, `render.js`) оставлен запасным фронтендом для сетей, где доступен Cloudflare/Render. Если провайдер блокирует `onrender.com`, основной адрес GitHub Pages продолжает работать.
 - Прямые ссылки на `/media/...` формируются от `SELF_ORIGIN`.
-- VPS отдаёт полный интерфейс на основном рабочем HTTPS-порту `8443` (`https://185.72.147.26.sslip.io:8443/`) и на запасном порту `443` (`https://185.72.147.26.sslip.io/`). Если провайдер блокирует `onrender.com` или 443, сайт, админка, API и видео продолжают работать через `8443`. Caddy обслуживает оба порта с одним сертификатом.
-- Изменения frontend из GitHub автоматически попадают на Render, но backend на VPS нужно обновлять отдельно (исходники в `/opt/itd-cinema` и перезапуск `itd-cinema-web`). Например, для подгрузки старых сообщений чата недостаточно обновить только Render: endpoint `/api/public/chat/messages` и поле `chat.hasMore` должны быть и на VPS.
+- VPS отдаёт полный интерфейс на рабочем HTTPS-порту `8443` (`https://185.72.147.26.sslip.io:8443/`) и на запасном порту `443` (`https://185.72.147.26.sslip.io/`). Если провайдер блокирует GitHub Pages, Render или 443, сайт, админка, API и видео продолжают работать через `8443`. Caddy обслуживает оба порта с одним сертификатом.
+- Изменения frontend из GitHub автоматически попадают на Render, но для GitHub Pages сборку нужно обновить вручную (`npm run pages:build` и отправить `dist/github-pages` в репозиторий `TheBreakHikita/TheBreakHikita.github.io`). Backend на VPS нужно обновлять отдельно (исходники в `/opt/itd-cinema` и перезапуск `itd-cinema-web`). Например, для подгрузки старых сообщений чата недостаточно обновить только фронтенд: endpoint `/api/public/chat/messages` и поле `chat.hasMore` должны быть и на VPS.
 
 ## Локальный запуск
 
@@ -57,9 +58,18 @@ npm run worker
 DOMAIN=185.72.147.26.sslip.io FRONTEND_ORIGIN=https://itd-cinema.onrender.com bash deploy/install.sh
 ```
 
-Скрипт устанавливает Node.js, ffmpeg, yt-dlp, Caddy; создаёт пользователя `itdcinema`, каталоги `/opt/itd-cinema` и `/var/lib/itd-cinema`, systemd-сервисы `itd-cinema-web`, `itd-cinema-worker`, таймер бэкапов, настраивает Caddy с автоматическим HTTPS на портах 443 и 8443 и выводит данные администратора (также сохраняются в `/root/itd-cinema-admin.txt`). По умолчанию `SELF_ORIGIN` создаётся как `https://<домен>:8443`, а `CORS_ORIGINS` дополнительно разрешает порт 443.
+Скрипт устанавливает Node.js, ffmpeg, yt-dlp, Caddy; создаёт пользователя `itdcinema`, каталоги `/opt/itd-cinema` и `/var/lib/itd-cinema`, systemd-сервисы `itd-cinema-web`, `itd-cinema-worker`, таймер бэкапов, настраивает Caddy с автоматическим HTTPS на портах 443 и 8443 и выводит данные администратора (также сохраняются в `/root/itd-cinema-admin.txt`). По умолчанию `SELF_ORIGIN` создаётся как `https://<домен>:8443`, а `CORS_ORIGINS` дополнительно разрешает порт 443, Render и GitHub Pages (`PAGES_ORIGIN`, по умолчанию `https://thebreakhikita.github.io`).
 
 После первого запуска пароль администратора удаляется из `/etc/itd-cinema/env`. Смените его в админке (раздел «Настройки»).
+
+### Публикация фронтенда на GitHub Pages
+
+```bash
+npm run pages:build
+# отправить содержимое dist/github-pages в ветку main репозитория TheBreakHikita/TheBreakHikita.github.io
+```
+
+Сборка создаёт `index.html`, `admin/index.html`, `schedule/index.html`, `queue/index.html`, `config.js` с адресом API `https://185.72.147.26.sslip.io:8443` и `.nojekyll`. Адрес API можно переопределить переменной `ITD_API_BASE` при сборке.
 
 ### Обновление кода
 
@@ -116,12 +126,12 @@ systemctl restart itd-cinema-worker
 
 | Переменная | Назначение | По умолчанию |
 | --- | --- | --- |
-| `PUBLIC_ORIGIN` | Внешний адрес сайта (Render), разрешённый Origin для CORS/CSRF | `http://localhost:3000` |
+| `PUBLIC_ORIGIN` | Основной внешний адрес фронтенда (GitHub Pages), разрешённый Origin для CORS/CSRF | `http://localhost:3000` |
 | `SELF_ORIGIN` | Собственный внешний адрес VPS для абсолютных ссылок `/media` | — |
-| `CORS_ORIGINS` | Дополнительные разрешённые Origin через запятую | — |
+| `CORS_ORIGINS` | Дополнительные разрешённые Origin через запятую (Render, запасной VPS и др.) | — |
 | `TRUST_PROXY` | Доверие к прокси для определения IP (`loopback`, `1`, `true`) | `loopback` |
 | `COOKIE_SAMESITE` | SameSite cookie админ-сессии (`lax`, `strict`, `none`) | `lax` |
-| `ITD_API_BASE` | Адрес VPS-API для `render.js` на Render | `https://185.72.147.26.sslip.io:8443` |
+| `ITD_API_BASE` | Адрес VPS-API для `render.js` на Render и сборки GitHub Pages | `https://185.72.147.26.sslip.io:8443` |
 | `HOST`, `PORT` | Адрес и порт web-процесса | `127.0.0.1`, `3000` |
 | `DATA_DIR` | Каталог данных | `./data` |
 | `ADMIN_USERNAME`, `ADMIN_PASSWORD` | Создание администратора при первом запуске | `admin`, случайный |

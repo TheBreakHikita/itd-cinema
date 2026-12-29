@@ -5,18 +5,40 @@ const net = require('node:net');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const request = require('supertest');
+const { io: ioClient } = require('socket.io-client');
 const { ADMIN_PASSWORD, makeRuntime, insertMedia, insertScreening } = require('./helpers');
 
 const RENDER_ORIGIN = 'https://itd-cinema.onrender.com';
+const PAGES_ORIGIN = 'https://thebreakhikita.github.io';
 const VPS_ORIGIN = 'https://185.72.147.26.sslip.io:8443';
 const LEGACY_VPS_ORIGIN = 'https://185.72.147.26.sslip.io';
 
 const SPLIT_ENV = {
     PUBLIC_ORIGIN: RENDER_ORIGIN,
     SELF_ORIGIN: VPS_ORIGIN,
-    CORS_ORIGINS: `${RENDER_ORIGIN},${LEGACY_VPS_ORIGIN}`,
+    CORS_ORIGINS: `${RENDER_ORIGIN},${LEGACY_VPS_ORIGIN},${PAGES_ORIGIN}`,
     COOKIE_SAMESITE: 'none'
 };
+
+function connectSocket(url, options = {}) {
+    return new Promise((resolve, reject) => {
+        const socket = ioClient(url, {
+            transports: ['websocket'],
+            reconnection: false,
+            forceNew: true,
+            ...options
+        });
+        const timer = setTimeout(() => reject(new Error('Таймаут подключения socket.io')), 5000);
+        socket.once('connect', () => {
+            clearTimeout(timer);
+            resolve(socket);
+        });
+        socket.once('connect_error', (err) => {
+            clearTimeout(timer);
+            reject(err);
+        });
+    });
+}
 
 function getFreePort() {
     return new Promise((resolve, reject) => {
@@ -113,6 +135,30 @@ test('Разделение Render+VPS: вход по Bearer-токену, CORS �
         assert.equal(legacyVpsState.status, 200);
         assert.equal(legacyVpsState.headers['access-control-allow-origin'], LEGACY_VPS_ORIGIN);
 
+        const pagesState = await request(runtime.app)
+            .get('/api/public/state')
+            .set('Origin', PAGES_ORIGIN);
+        assert.equal(pagesState.status, 200);
+        assert.equal(pagesState.headers['access-control-allow-origin'], PAGES_ORIGIN);
+
+        const pagesLogin = await request(runtime.app)
+            .post('/api/admin/login')
+            .set('Origin', PAGES_ORIGIN)
+            .send({ username: 'admin', password: ADMIN_PASSWORD });
+        assert.equal(pagesLogin.status, 200);
+        assert.equal(pagesLogin.headers['access-control-allow-origin'], PAGES_ORIGIN);
+        assert.equal(typeof pagesLogin.body.token, 'string');
+
+        const pagesPreflight = await request(runtime.app)
+            .options('/api/admin/media/upload/init')
+            .set('Origin', PAGES_ORIGIN)
+            .set('Access-Control-Request-Method', 'POST')
+            .set('Access-Control-Request-Headers', 'authorization,content-type');
+        assert.equal(pagesPreflight.status, 204);
+        assert.equal(pagesPreflight.headers['access-control-allow-origin'], PAGES_ORIGIN);
+        assert.equal(pagesPreflight.headers['access-control-allow-credentials'], 'true');
+        assert.match(String(pagesPreflight.headers['access-control-allow-headers']), /authorization/i);
+
         const configRes = await request(runtime.app).get('/config.js');
         assert.equal(configRes.status, 200);
         assert.match(configRes.text, /https:\/\/185\.72\.147\.26\.sslip\.io:8443/);
@@ -141,6 +187,31 @@ test('Разделение Render+VPS: вход по Bearer-токену, CORS �
             .set('Authorization', `Bearer ${token}`);
         assert.equal(afterLogout.status, 401);
     } finally {
+        await runtime.cleanup();
+    }
+});
+
+test('Разделение Render+VPS: Socket.IO принимает Origin GitHub Pages', async () => {
+    const runtime = await makeRuntime(SPLIT_ENV);
+    const clients = [];
+    try {
+        await new Promise((resolve) => runtime.server.listen(0, '127.0.0.1', resolve));
+        const { port } = runtime.server.address();
+        const url = `http://127.0.0.1:${port}`;
+
+        const pages = await connectSocket(url, { extraHeaders: { Origin: PAGES_ORIGIN } });
+        clients.push(pages);
+        assert.equal(pages.connected, true);
+
+        await assert.rejects(connectSocket(url, { extraHeaders: { Origin: 'https://evil.example' } }));
+    } finally {
+        for (const client of clients) {
+            try {
+                client.close();
+            } catch {
+                // ignore
+            }
+        }
         await runtime.cleanup();
     }
 });
