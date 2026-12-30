@@ -12,7 +12,7 @@ function read(rel) {
 test('Ник гостя в интерфейсе: подсказка, фильтр символов и проверка перед входом', () => {
     const html = read('public/index.html');
     const viewer = read('public/js/viewer.js');
-    assert.match(html, /viewer\.js\?v=20261226-5/);
+    assert.match(html, /viewer\.js\?v=20261230-1/);
     assert.match(html, /Только кириллица, латиница и цифры/);
     assert.match(viewer, /const NICKNAME_RE = \/\^\[\\p\{Script=Cyrillic\}A-Za-z0-9\]\+\$\/u/);
     assert.match(viewer, /function sanitizeNickname/);

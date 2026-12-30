@@ -68,7 +68,8 @@
     const chatHistoryStart = $('#chat-history-start');
     const chatEmpty = $('#chat-empty');
     const chatNewBtn = $('#chat-new-btn');
-    const chatCompactBtn = $('#chat-compact-btn');
+    const chatSoundBtn = $('#chat-sound-btn');
+    const chatSoundLabel = $('#chat-sound-label');
     const chatForm = $('#chat-form');
     const chatInput = $('#chat-input');
     const sendBtn = $('#send-btn');
@@ -78,7 +79,8 @@
     const onlineCount = $('#online-count');
 
     const CHAT_PAGE_SIZE = 50;
-    const CHAT_COMPACT_KEY = 'itd_chat_compact';
+    const CHAT_SOUND_KEY = 'itd_chat_sound_enabled';
+    const CHAT_SOUND_URL = assetUrl('/sounds/samsung-cosmic-radio.mp3');
     const PLAYER_VOLUME_KEY = 'itd_player_volume';
     const PLAYER_MUTED_KEY = 'itd_player_muted';
     const PLAYER_CONTROLS_HIDE_MS = 3000;
@@ -172,11 +174,13 @@
     let chatLoadingOlder = false;
     let chatLoadFailed = false;
     let chatEpoch = 0;
-    let chatCompact = false;
+    let chatSoundEnabled = true;
+    let chatSoundAudio = null;
+    let chatSoundRetryPending = false;
     try {
-        chatCompact = localStorage.getItem(CHAT_COMPACT_KEY) === '1';
+        chatSoundEnabled = localStorage.getItem(CHAT_SOUND_KEY) !== '0';
     } catch {
-        chatCompact = false;
+        chatSoundEnabled = true;
     }
 
     let localPaused = false;
@@ -424,15 +428,85 @@
         emojiPickerBtn.focus();
     });
 
-    // --- Чат: компактный вид ---
-    function applyChatCompact() {
-        chatPanel.classList.toggle('is-compact', chatCompact);
-        chatCompactBtn.setAttribute('aria-pressed', String(chatCompact));
-        const label = chatCompactBtn.querySelector('.chat-compact-label');
-        if (label) label.textContent = chatCompact ? 'Обычный' : 'Компактно';
-        const title = chatCompact ? 'Обычный вид чата' : 'Компактный вид чата';
-        chatCompactBtn.title = title;
-        chatCompactBtn.setAttribute('aria-label', title);
+    // --- Чат: звук уведомлений ---
+    function getChatSoundAudio() {
+        if (chatSoundAudio) return chatSoundAudio;
+        try {
+            const audio = new Audio();
+            audio.preload = 'auto';
+            audio.src = CHAT_SOUND_URL;
+            chatSoundAudio = audio;
+        } catch {
+            chatSoundAudio = null;
+        }
+        return chatSoundAudio;
+    }
+
+    function applyChatSoundUi() {
+        if (!chatSoundBtn) return;
+        chatSoundBtn.setAttribute('aria-pressed', String(chatSoundEnabled));
+        const label = chatSoundEnabled
+            ? 'Выключить звук уведомлений чата'
+            : 'Включить звук уведомлений чата';
+        chatSoundBtn.title = label;
+        chatSoundBtn.setAttribute('aria-label', label);
+        if (chatSoundLabel) chatSoundLabel.textContent = chatSoundEnabled ? 'Звук вкл' : 'Звук выкл';
+    }
+
+    function stopChatSound() {
+        if (!chatSoundAudio) return;
+        try {
+            chatSoundAudio.pause();
+            chatSoundAudio.currentTime = 0;
+        } catch {
+            // ignore audio errors
+        }
+    }
+
+    function isOwnChatMessage(message) {
+        const author = String((message && message.nickname) || '').trim().toLocaleLowerCase('ru-RU');
+        const own = String(nickname || '').trim().toLocaleLowerCase('ru-RU');
+        return Boolean(author && own && author === own);
+    }
+
+    function playChatNotification() {
+        if (!chatSoundEnabled) return;
+        const audio = getChatSoundAudio();
+        if (!audio) return;
+        try {
+            audio.pause();
+            if (audio.readyState > 0) audio.currentTime = 0;
+        } catch {
+            // ignore audio reset errors
+        }
+        try {
+            const playPromise = audio.play();
+            if (playPromise && typeof playPromise.catch === 'function') {
+                playPromise.catch(() => {
+                    chatSoundRetryPending = true;
+                });
+            }
+        } catch {
+            chatSoundRetryPending = true;
+        }
+    }
+
+    function retryChatSoundOnGesture(event) {
+        if (!chatSoundRetryPending) return;
+        if (event && event.target && typeof event.target.closest === 'function' && event.target.closest('#chat-sound-btn')) {
+            return;
+        }
+        chatSoundRetryPending = false;
+        if (!chatSoundEnabled) return;
+        const audio = getChatSoundAudio();
+        if (!audio) return;
+        try {
+            if (audio.readyState > 0) audio.currentTime = 0;
+            const playPromise = audio.play();
+            if (playPromise && typeof playPromise.catch === 'function') playPromise.catch(() => {});
+        } catch {
+            // ignore audio errors
+        }
     }
 
     // --- Чат: история и прокрутка ---
@@ -564,8 +638,8 @@
     }
 
     function addMessageToChat(msg, { incrementUnread = true, forceScroll = false } = {}) {
-        if (!msg) return;
-        if (chatMessages.querySelector(`[data-message-id="${msg.id}"]`)) return;
+        if (!msg) return false;
+        if (chatMessages.querySelector(`[data-message-id="${msg.id}"]`)) return false;
         const wasNearBottom = isChatNearBottom();
         chatMessages.appendChild(buildMessageNode(msg));
         if (chatOldestId === null || Number(msg.id) < chatOldestId) chatOldestId = Number(msg.id);
@@ -575,6 +649,7 @@
         } else if (incrementUnread) {
             chatNewBtn.classList.remove('hidden');
         }
+        return true;
     }
 
     function renderChatMessages(messages, hasMore = false) {
@@ -1976,15 +2051,22 @@
     banRefreshBtn.addEventListener('click', () => location.reload());
 
     // --- Чат ---
-    chatCompactBtn.addEventListener('click', () => {
-        chatCompact = !chatCompact;
+    applyChatSoundUi();
+    chatSoundBtn.addEventListener('click', () => {
+        chatSoundEnabled = !chatSoundEnabled;
+        chatSoundRetryPending = false;
         try {
-            localStorage.setItem(CHAT_COMPACT_KEY, chatCompact ? '1' : '0');
+            localStorage.setItem(CHAT_SOUND_KEY, chatSoundEnabled ? '1' : '0');
         } catch {
             // localStorage may be unavailable
         }
-        applyChatCompact();
+        applyChatSoundUi();
+        if (chatSoundEnabled) getChatSoundAudio();
+        else stopChatSound();
     });
+
+    document.addEventListener('pointerdown', retryChatSoundOnGesture, { passive: true });
+    document.addEventListener('keydown', retryChatSoundOnGesture);
 
     chatNewBtn.addEventListener('click', scrollChatToBottom);
 
@@ -2129,7 +2211,10 @@
     });
 
     socket.on('chat:message', (message) => {
-        addMessageToChat(message, { incrementUnread: true });
+        const added = addMessageToChat(message, { incrementUnread: true });
+        if (!added || !chatSoundEnabled || !joined || banActive) return;
+        if (isOwnChatMessage(message)) return;
+        playChatNotification();
     });
 
     socket.on('chat:deleted', (payload) => {
