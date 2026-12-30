@@ -2265,7 +2265,6 @@
         updateEmojiButton();
         if (!EMOJI_CATALOG.length) emojiPickerBtn.disabled = true;
         configureVolumeSupport();
-        applyChatCompact();
         videoWrap.classList.remove('is-active');
         const hasSavedNickname = Boolean(nickname);
         if (hasSavedNickname) {

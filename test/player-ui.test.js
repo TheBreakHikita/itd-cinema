@@ -10,7 +10,12 @@ const viewerSource = fs.readFileSync(path.join(publicDir, 'js', 'viewer.js'), 'u
 
 test('index.html подключает обновлённые style.css и viewer.js', () => {
     assert.match(indexSource, /\/style\.css\?v=20261230-1/);
-    assert.match(indexSource, /\/js\/viewer\.js\?v=20261230-1/);
+    assert.match(indexSource, /\/js\/viewer\.js\?v=20261230-2/);
+});
+
+test('запуск зрителя не вызывает удалённую функцию компактного чата', () => {
+    assert.doesNotMatch(viewerSource, /\bapplyChatCompact\b/);
+    assert.match(viewerSource, /applyChatSoundUi\(\);/);
 });
 
 test('кнопка отправки чата использует стрелку вверх вместо бумажного самолётика', () => {
