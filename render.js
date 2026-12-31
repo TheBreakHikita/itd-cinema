@@ -62,6 +62,7 @@ function buildCsp() {
         "style-src 'self' 'unsafe-inline'",
         `img-src ${img.join(' ')}`,
         `media-src ${media.join(' ')}`,
+        "frame-src 'self' https:",
         `connect-src ${connect.join(' ')}`,
         "font-src 'self'",
         "object-src 'none'",

@@ -2,6 +2,7 @@ const { EventEmitter } = require('events');
 const { HttpError } = require('./errors');
 const { getSettings } = require('./settings');
 const { listActiveAdMediaRows, getAdMediaRow, parseAdQueue } = require('./ads');
+const { isManualEmbedRow, externalDescriptorFromRow } = require('./media');
 
 function clamp(value, min, max) {
     return Math.min(Math.max(value, min), max);
@@ -41,6 +42,22 @@ function createPlayback(db, { mediaBase = '' } = {}) {
 
     function getRow() {
         return db.prepare('SELECT * FROM playback WHERE id = 1').get() || null;
+    }
+
+    function isCurrentManualEmbed(row) {
+        if (!row || !row.media_id) return false;
+        const media = db.prepare('SELECT source_type FROM media WHERE id = ?').get(row.media_id);
+        return isManualEmbedRow(media);
+    }
+
+    function assertControllable(row) {
+        if (isCurrentManualEmbed(row)) {
+            throw new HttpError(
+                409,
+                'SOURCE_MANUAL_ONLY',
+                'Этим плеером нельзя управлять из показа: доступны только запуск и завершение'
+            );
+        }
     }
 
     function inactiveSnapshot(now) {
@@ -191,6 +208,7 @@ function createPlayback(db, { mediaBase = '' } = {}) {
         const introTotal = Number(row.intro_total) || (row.intro_media_id ? 1 + introQueue.length : 0);
         const introIndex =
             Number(row.intro_index) || (row.intro_media_id ? Math.max(1, introTotal - introQueue.length) : 0);
+        const external = externalDescriptorFromRow(media);
         return {
             active: true,
             mediaId: row.media_id,
@@ -210,7 +228,8 @@ function createPlayback(db, { mediaBase = '' } = {}) {
                 posterUrl: posterSource.poster_file
                     ? `${base}/media/${posterSource.id}/poster.jpg?v=${posterSource.updated_at}`
                     : null,
-                streamUrl: mediaUrl(streamSource)
+                streamUrl: external ? null : mediaUrl(streamSource),
+                ...(external ? { external } : {})
             },
             intro:
                 phase === 'intro'
@@ -313,12 +332,20 @@ function createPlayback(db, { mediaBase = '' } = {}) {
         if (media.status !== 'ready') {
             throw new HttpError(409, 'MEDIA_NOT_READY', 'Фильм ещё не готов к показу');
         }
-        const duration = Number(media.duration_sec) || 0;
-        if (duration <= 0) {
+        const manualEmbed = isManualEmbedRow(media);
+        const duration = manualEmbed ? 0 : Number(media.duration_sec) || 0;
+        if (!manualEmbed && duration <= 0) {
             throw new HttpError(409, 'MEDIA_NO_DURATION', 'Не удалось определить длительность фильма');
         }
         let screening = null;
         if (screeningId) {
+            if (manualEmbed) {
+                throw new HttpError(
+                    409,
+                    'SOURCE_MANUAL_ONLY',
+                    'Встроенный плеер запускается только вручную из раздела «Эфир»'
+                );
+            }
             screening = db.prepare('SELECT * FROM screenings WHERE id = ?').get(Number(screeningId));
             if (!screening) throw new HttpError(404, 'SCREENING_NOT_FOUND', 'Сеанс не найден');
             if (screening.media_id !== media.id) {
@@ -330,7 +357,7 @@ function createPlayback(db, { mediaBase = '' } = {}) {
         }
 
         const previous = getRow();
-        const canPreRoll = !continueShow && !previous;
+        const canPreRoll = !continueShow && !previous && !manualEmbed;
         const settings = getSettings(db);
         let ads = [];
         let intros = [];
@@ -449,6 +476,7 @@ function createPlayback(db, { mediaBase = '' } = {}) {
     function pause(now = Date.now()) {
         const row = getRow();
         if (!row) throw new HttpError(409, 'NOT_PLAYING', 'Сейчас ничего не показывается');
+        assertControllable(row);
         const snapshot = getSnapshot(now);
         db.prepare('UPDATE playback SET is_playing = 0, position_sec = ?, updated_at = ? WHERE id = 1').run(
             clamp(snapshot.positionSec, 0, snapshot.durationSec),
@@ -462,6 +490,7 @@ function createPlayback(db, { mediaBase = '' } = {}) {
     function resume(now = Date.now()) {
         const row = getRow();
         if (!row) throw new HttpError(409, 'NOT_PLAYING', 'Сейчас ничего не показывается');
+        assertControllable(row);
         const snapshot = getSnapshot(now);
         if ((snapshot.phase === 'ad' || snapshot.phase === 'intro') && snapshot.durationSec > 0 && snapshot.positionSec >= snapshot.durationSec) {
             advancePreRoll(row, now);
@@ -503,6 +532,7 @@ function createPlayback(db, { mediaBase = '' } = {}) {
     function seek(positionSec, now = Date.now()) {
         const row = getRow();
         if (!row) throw new HttpError(409, 'NOT_PLAYING', 'Сейчас ничего не показывается');
+        assertControllable(row);
         const duration = Number(row.duration_sec) || 0;
         const target = clamp(Number(positionSec), 0, duration);
         if (row.phase === 'ad' || row.phase === 'intro') {

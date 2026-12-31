@@ -40,6 +40,8 @@
     const liveMeta = $('#live-meta');
     const liveCurrent = $('#live-current');
     const liveDuration = $('#live-duration');
+    const liveManualNote = $('#live-manual-note');
+    const liveSeekLine = $('#live-seek-line');
     const seekRange = $('#seek-range');
     const btnPause = $('#btn-pause');
     const btnResume = $('#btn-resume');
@@ -772,17 +774,28 @@
         for (const item of items) {
             const option = document.createElement('option');
             option.value = String(item.id);
-            option.textContent = `${item.title} · ${formatDuration(item.durationSec)}`;
+            const info = item.external ? 'внешний плеер · вручную' : formatDuration(item.durationSec);
+            option.textContent = `${item.title} · ${info}`;
             select.appendChild(option);
         }
         if (Array.from(select.options).some((o) => o.value === previous)) select.value = previous;
     }
 
+    function isScheduleMedia(item) {
+        return Boolean(
+            item &&
+                item.status === 'ready' &&
+                Number(item.durationSec) > 0 &&
+                (!item.external || item.external.scheduleAllowed === true)
+        );
+    }
+
     function renderMediaSelects() {
         const ready = state.media.filter((m) => m.status === 'ready');
+        const scheduleReady = ready.filter(isScheduleMedia);
         fillMediaSelect(liveMediaSelect, ready, 'Нет готовых фильмов');
-        fillMediaSelect(queueMedia, ready, 'Нет готовых фильмов');
-        fillMediaSelect(queueAfterMedia, ready, 'Нет готовых фильмов');
+        fillMediaSelect(queueMedia, scheduleReady, 'Нет подходящих фильмов');
+        fillMediaSelect(queueAfterMedia, scheduleReady, 'Нет подходящих фильмов');
     }
 
     // --- Эфир ---
@@ -808,12 +821,19 @@
             liveDuration.textContent = '0:00';
             seekRange.max = '100';
             seekRange.value = '0';
+            seekRange.disabled = false;
+            liveManualNote.classList.add('hidden');
+            liveSeekLine.classList.remove('hidden');
+            btnPause.classList.remove('hidden');
+            btnResume.classList.remove('hidden');
+            btnRestart.classList.remove('hidden');
             return;
         }
         liveStateBadge.textContent = snap.phase === 'ad' ? (snap.isPlaying ? 'Реклама' : 'Пауза') : snap.isPlaying ? 'Идёт показ' : 'Пауза';
         liveStateBadge.className = `badge ${snap.isPlaying ? 'badge-live' : 'badge-paused'}`;
         const isAd = snap.phase === 'ad';
         const isIntro = snap.phase === 'intro';
+        const manual = Boolean(snap.media && snap.media.external && snap.media.external.control === 'manual');
         liveTitle.textContent = isAd ? 'Реклама' : isIntro ? 'Вступление' : snap.media ? snap.media.title : 'Фильм';
         const meta = [];
         if ((isAd || isIntro) && snap.media) {
@@ -824,13 +844,20 @@
         if (isAd && snap.ad && snap.ad.total > 1) {
             meta.push(`Ролик ${snap.ad.position} из ${snap.ad.total}`);
         }
-        meta.push(`Длительность ${formatDuration(snap.durationSec)}`);
+        if (manual) meta.push('внешний плеер · ручной режим');
+        else meta.push(`Длительность ${formatDuration(snap.durationSec)}`);
         if (snap.screeningId) meta.push(`Сеанс #${snap.screeningId}`);
         liveMeta.textContent = meta.join(' · ');
+        liveManualNote.classList.toggle('hidden', !manual);
+        liveSeekLine.classList.toggle('hidden', manual);
+        seekRange.disabled = manual;
+        btnPause.classList.toggle('hidden', manual);
+        btnResume.classList.toggle('hidden', manual);
+        btnRestart.classList.toggle('hidden', manual);
         btnPause.disabled = !snap.isPlaying;
         btnResume.disabled = Boolean(snap.isPlaying);
         seekRange.max = String(Math.max(0.1, Number(snap.durationSec) || 0));
-        liveDuration.textContent = formatDuration(snap.durationSec);
+        liveDuration.textContent = manual ? 'Вручную' : formatDuration(snap.durationSec);
         tickLive();
     }
 
@@ -1824,12 +1851,25 @@
     });
 
     // --- Медиатека ---
+    const SOURCE_LABELS = {
+        upload: 'Файл',
+        youtube: 'YouTube',
+        vk: 'ВК',
+        rutube: 'Rutube',
+        alloha: 'Alloha',
+        iframe: 'Iframe'
+    };
+
+    function mediaSourceLabel(item) {
+        return SOURCE_LABELS[item.sourceType] || 'Источник';
+    }
+
     function renderMedia() {
         mediaList.textContent = '';
         const items = state.media || [];
         mediaCount.textContent = `${items.length} шт.`;
         if (!items.length) {
-            mediaList.appendChild(emptyRow(5, 'Медиатека пуста. Загрузите видеофайл или добавьте ссылку на YouTube.'));
+            mediaList.appendChild(emptyRow(5, 'Медиатека пуста. Загрузите видеофайл или добавьте ссылку на видео.'));
             return;
         }
         for (const item of items) {
@@ -1867,17 +1907,26 @@
 
             const tdSource = document.createElement('td');
             tdSource.dataset.label = 'Источник';
-            tdSource.appendChild(makeEl('span', 'badge badge-source', item.sourceType === 'youtube' ? 'YouTube' : 'Файл'));
-            const sourceInfo = item.sourceType === 'youtube' ? item.sourceUrl : item.originalName;
+            tdSource.appendChild(makeEl('span', 'badge badge-source', mediaSourceLabel(item)));
+            let sourceInfo = item.originalName;
+            if (item.sourceType !== 'upload') {
+                sourceInfo = item.external && item.external.playerUrl ? item.external.playerUrl : item.sourceUrl;
+            }
             if (sourceInfo) {
                 const info = makeEl('div', 'source-info muted small', sourceInfo);
                 info.title = sourceInfo;
                 tdSource.appendChild(info);
             }
+            if (item.external) {
+                tdSource.appendChild(
+                    makeEl('div', 'muted small', 'Ручной запуск · без синхронизации и автозавершения')
+                );
+            }
 
             const tdParams = document.createElement('td');
             tdParams.dataset.label = 'Параметры';
             const paramParts = [];
+            if (item.external) paramParts.push('Вручную');
             if (item.durationSec) paramParts.push(formatDuration(item.durationSec));
             if (item.sizeBytes) paramParts.push(formatBytes(item.sizeBytes));
             if (item.width && item.height) paramParts.push(`${item.width}×${item.height}`);
@@ -1914,6 +1963,9 @@
             const actions = makeEl('div', 'row-actions');
             if (item.status === 'ready') {
                 actions.appendChild(makeButton('В эфир', { action: 'play', id: item.id, className: 'btn btn-primary btn-small' }));
+            }
+            if (item.external && item.external.playerUrl) {
+                actions.appendChild(makeButton('Проверить', { action: 'preview', id: item.id }));
             }
             actions.appendChild(makeButton('Изменить', { action: 'edit', id: item.id }));
             if (item.status === 'failed') {
@@ -1964,6 +2016,10 @@
                 refreshState();
             } catch (err) {
                 await handleError(err, 'Не удалось запустить фильм');
+            }
+        } else if (action === 'preview') {
+            if (item.external && item.external.playerUrl) {
+                window.open(item.external.playerUrl, '_blank', 'noopener,noreferrer');
             }
         } else if (action === 'edit') {
             openEditModal(item);
@@ -2317,12 +2373,12 @@
         e.preventDefault();
         const url = ytUrl.value.trim();
         if (!url) {
-            showToast('Вставьте ссылку на ролик YouTube', 'error');
+            showToast('Вставьте ссылку на видео или код вставки плеера', 'error');
             return;
         }
         youtubeBtn.disabled = true;
         try {
-            await api('/api/admin/media/youtube', {
+            const data = await api('/api/admin/media/link', {
                 method: 'POST',
                 body: {
                     url,
@@ -2332,10 +2388,15 @@
                 }
             });
             youtubeForm.reset();
-            showToast('Ролик добавлен в очередь: сервер скачает и обработает его', 'success');
+            const type = data && data.sourceType;
+            if (type === 'alloha' || type === 'iframe') {
+                showToast('Внешний плеер добавлен. Запуск — только вручную из раздела «Эфир»', 'success', 6500);
+            } else {
+                showToast('Видео добавлено в очередь: сервер скачает и обработает его', 'success');
+            }
             refreshState();
         } catch (err) {
-            await handleError(err, 'Не удалось добавить ролик');
+            await handleError(err, 'Не удалось добавить видео');
         } finally {
             youtubeBtn.disabled = false;
         }
@@ -2582,7 +2643,7 @@
         noMedia.value = '';
         noMedia.textContent = 'Без фильма (запись в афише)';
         select.appendChild(noMedia);
-        const ready = state.media.filter((m) => m.status === 'ready');
+        const ready = state.media.filter(isScheduleMedia);
         const editIdValue = screeningId.value ? Number(screeningId.value) : null;
         if (editIdValue) {
             const editing = state.screenings.find((s) => s.id === editIdValue);
@@ -2833,7 +2894,7 @@
         if (!item || !queueAfterModal) return;
         queueAfterId.value = String(item.id);
         queueAfterTarget.textContent = `Сеанс: «${item.title}»`;
-        fillMediaSelect(queueAfterMedia, state.media.filter((m) => m.status === 'ready'), 'Нет готовых фильмов');
+        fillMediaSelect(queueAfterMedia, state.media.filter(isScheduleMedia), 'Нет подходящих фильмов');
         queueAfterModal.classList.remove('hidden');
         if (queueAfterMedia.focus) queueAfterMedia.focus();
     }

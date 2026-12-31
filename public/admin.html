@@ -7,11 +7,11 @@
     <meta name="robots" content="noindex, nofollow">
     <title>Админ-панель — ИТД Cinema</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="/style.css?v=20261226-2">
+    <link rel="stylesheet" href="/style.css?v=20261231-1">
     <script src="/config.js"></script>
     <script src="/js/common.js?v=20261226-1" defer></script>
     <script src="/js/snow.js?v=20261226-1" defer></script>
-    <script src="/js/admin.js?v=20261226-3" defer></script>
+    <script src="/js/admin.js?v=20261231-1" defer></script>
 </head>
 <body class="admin-page">
     <header class="topbar">
@@ -70,7 +70,8 @@
                         <div id="live-active" class="hidden">
                             <h3 id="live-title" class="live-title"></h3>
                             <p id="live-meta" class="muted"></p>
-                            <div class="seek-line">
+                            <p id="live-manual-note" class="muted small hidden">Внешний плеер в ручном режиме: доступны только запуск и завершение показа. Пауза, перемотка и автозавершение недоступны.</p>
+                            <div class="seek-line" id="live-seek-line">
                                 <span id="live-current">0:00</span>
                                 <input type="range" id="seek-range" min="0" max="100" step="0.1" value="0" aria-label="Перемотка">
                                 <span id="live-duration">0:00</span>
@@ -220,28 +221,28 @@
                     </div>
 
                     <div class="panel">
-                        <div class="panel-head"><h2>Добавить видео с YouTube</h2></div>
+                        <div class="panel-head"><h2>Добавить видео по ссылке</h2></div>
                         <form id="youtube-form" class="form-stack" novalidate>
                             <label class="field">
-                                <span>Ссылка на ролик YouTube</span>
-                                <input type="url" id="yt-url" maxlength="1000" placeholder="https://www.youtube.com/watch?v=..." required>
+                                <span>Ссылка на видео, страницу с плеером или код вставки</span>
+                                <input type="text" id="yt-url" maxlength="4000" placeholder="YouTube, ВК, Rutube, Alloha или &lt;iframe src=&quot;https://…&quot;&gt;" required>
                             </label>
                             <div class="form-row">
                                 <label class="field">
                                     <span>Название (необязательно)</span>
-                                    <input type="text" id="yt-title" maxlength="120" placeholder="Возьмём из YouTube">
+                                    <input type="text" id="yt-title" maxlength="120" placeholder="Например: Клаус">
                                 </label>
                                 <label class="field">
                                     <span>Жанр</span>
-                                    <input type="text" id="yt-genre" maxlength="60" placeholder="Например: Документальное">
+                                    <input type="text" id="yt-genre" maxlength="60" placeholder="Например: Мультфильм">
                                 </label>
                             </div>
                             <label class="field">
                                 <span>Описание</span>
                                 <textarea id="yt-description" rows="2" maxlength="2000" placeholder="Необязательно"></textarea>
                             </label>
-                            <button id="youtube-btn" class="btn btn-primary" type="submit">Добавить и скачать на сервер</button>
-                            <p class="muted small">Сервер сам получит ролик и сохранит его локально. Зрители не обращаются к YouTube. Прямые эфиры и DRM-видео не поддерживаются.</p>
+                            <button id="youtube-btn" class="btn btn-primary" type="submit">Добавить</button>
+                            <p class="muted small">YouTube, ВК и Rutube сервер скачает и сохранит локально. Alloha и произвольный iframe встраиваются как внешний плеер: только ручной запуск из «Эфира», без синхронизации, перемотки и автозавершения. Прямые эфиры и DRM не поддерживаются. Чужой плеер может показывать рекламу и получать данные зрителей.</p>
                         </form>
                     </div>
                 </div>

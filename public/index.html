@@ -8,11 +8,11 @@
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <script src="/config.js"></script>
     <script src="/js/boot.js"></script>
-    <link rel="stylesheet" href="/style.css?v=20261230-1">
+    <link rel="stylesheet" href="/style.css?v=20261231-1">
     <script src="/js/common.js?v=20261226-1" defer></script>
     <script src="/js/snow.js?v=20261226-1" defer></script>
     <script src="/js/emoji-data.js?v=20261226-1" defer></script>
-    <script src="/js/viewer.js?v=20261230-2" defer></script>
+    <script src="/js/viewer.js?v=20261231-1" defer></script>
 </head>
 <body class="viewer-page">
     <header class="topbar">
@@ -74,8 +74,12 @@
     <main id="cinema-room" class="room hidden">
         <section class="stage" aria-label="Экран">
             <div class="video-container" id="video-wrap">
-                <video id="video-player" class="is-current" playsinline preload="auto" referrerpolicy="no-referrer"></video>
-                <video id="video-player-standby" playsinline preload="auto" referrerpolicy="no-referrer" muted></video>
+                <video id="video-player" class="is-current" playsinline preload="auto" referrerpolicy="no-referrer" disablepictureinpicture controlslist="nodownload noplaybackrate noremoteplayback"></video>
+                <video id="video-player-standby" playsinline preload="auto" referrerpolicy="no-referrer" muted disablepictureinpicture controlslist="nodownload noplaybackrate noremoteplayback"></video>
+                <div id="external-player" class="external-player hidden" aria-hidden="true">
+                    <iframe id="external-frame" class="external-frame" title="Видео" tabindex="-1" referrerpolicy="no-referrer" allow="autoplay; encrypted-media" sandbox="allow-scripts allow-same-origin allow-presentation"></iframe>
+                    <div id="external-blocker" class="external-blocker" aria-hidden="true"></div>
+                </div>
                 <div id="ad-pill" class="ad-pill hidden" aria-live="polite"></div>
                 <div id="room-loading" class="video-overlay hidden" role="status">
                     <div class="idle-icon" aria-hidden="true">🍿</div>
@@ -109,18 +113,7 @@
                     <span>Нажмите, чтобы смотреть</span>
                 </button>
                 <div id="video-loading" class="video-loading hidden" role="status">Загрузка видео…</div>
-                <div id="local-pause-overlay" class="local-pause-overlay hidden" role="status">
-                    <div class="local-pause-box">
-                        <span class="local-pause-icon" aria-hidden="true">⏸</span>
-                        <p>Трансляция на паузе</p>
-                        <button id="local-resume-btn" class="btn btn-primary" type="button">Продолжить</button>
-                    </div>
-                </div>
-                <div id="player-controls" class="player-controls hidden" role="group" aria-label="Управление плеером" data-paused="false" data-fullscreen="false">
-                    <button id="play-pause-btn" class="player-control-btn" type="button" aria-label="Пауза" title="Пауза">
-                        <svg class="player-control-icon icon-pause" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"></rect><rect x="14" y="4" width="4" height="16" rx="1"></rect></svg>
-                        <svg class="player-control-icon icon-play" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5Z"></path></svg>
-                    </button>
+                <div id="player-controls" class="player-controls hidden" role="group" aria-label="Управление плеером" data-fullscreen="false">
                     <span class="player-controls-spacer"></span>
                     <div class="player-volume" id="player-volume">
                         <button id="volume-btn" class="player-control-btn" type="button" aria-label="Выключить звук" title="Выключить звук" data-muted="false">

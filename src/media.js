@@ -21,6 +21,40 @@ function titleFromFilename(name) {
     return (base || 'Без названия').replace(/[_]+/g, ' ').trim().slice(0, 120) || 'Без названия';
 }
 
+const EMBED_SOURCE_TYPES = new Set(['alloha', 'iframe']);
+
+function parseSourceMeta(row) {
+    if (!row || !row.source_meta_json) return {};
+    try {
+        const parsed = JSON.parse(row.source_meta_json);
+        return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+        return {};
+    }
+}
+
+function isManualEmbedRow(row) {
+    return Boolean(row && EMBED_SOURCE_TYPES.has(row.source_type));
+}
+
+function externalDescriptorFromRow(row) {
+    if (!row || !EMBED_SOURCE_TYPES.has(row.source_type)) return null;
+    const meta = parseSourceMeta(row);
+    const playerUrl = String(meta.playerUrl || row.source_url || '').trim();
+    if (!playerUrl) return null;
+    return {
+        provider: meta.provider || row.source_type,
+        playerUrl,
+        control: 'manual',
+        synced: false,
+        scheduleAllowed: false,
+        autoEnd: false,
+        canPause: false,
+        canSeek: false,
+        canVolume: false
+    };
+}
+
 function moveFile(source, target) {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     try {
@@ -102,6 +136,7 @@ function createMediaService({ db, config, HttpError, removePosterFile = null }) 
         if (!row) return null;
         const version = row.updated_at || 0;
         const ready = row.status === 'ready';
+        const external = externalDescriptorFromRow(row);
         return {
             id: row.id,
             title: row.title,
@@ -125,7 +160,8 @@ function createMediaService({ db, config, HttpError, removePosterFile = null }) 
             encodeState: row.encode_state || null,
             encoderName: row.encoder_name || null,
             playbackUrl: ready ? `${mediaBase}/media/${row.id}/playback.mp4?v=${version}` : null,
-            posterUrl: row.poster_file ? `${mediaBase}/media/${row.id}/poster.jpg?v=${version}` : null
+            posterUrl: row.poster_file ? `${mediaBase}/media/${row.id}/poster.jpg?v=${version}` : null,
+            ...(external ? { external } : {})
         };
     }
 
@@ -270,23 +306,69 @@ function createMediaService({ db, config, HttpError, removePosterFile = null }) 
         return requestedKind === 'ad' ? { ...item, kind: 'ad' } : item;
     }
 
-    function createYoutube({ url, title, genre, description }) {
+    const SOURCE_TITLES = {
+        youtube: 'Видео с YouTube',
+        vk: 'Видео из ВК',
+        rutube: 'Видео с Rutube',
+        alloha: 'Видео с Alloha',
+        iframe: 'Встроенный плеер'
+    };
+
+    function createQueuedSource({ sourceType, url, meta = {}, title, genre, description }) {
         const now = Date.now();
-        const hasTitle = Boolean(title && title.trim());
-        const finalTitle = hasTitle ? title.trim().slice(0, 120) : 'Видео с YouTube';
+        const hasTitle = Boolean(title && String(title).trim());
+        const finalTitle = hasTitle ? String(title).trim().slice(0, 120) : SOURCE_TITLES[sourceType] || 'Видео';
         const info = db
             .prepare(
                 `INSERT INTO media
-                    (title, title_auto, description, genre, source_type, source_url, original_name,
-                     status, progress, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, 'youtube', ?, NULL, 'queued', 0, ?, ?)`
+                    (title, title_auto, description, genre, source_type, source_url, source_meta_json,
+                     original_name, status, progress, created_at, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'queued', 0, ?, ?)`
             )
             .run(
                 finalTitle,
                 hasTitle ? 0 : 1,
                 (description || '').trim(),
                 (genre || '').trim(),
+                sourceType,
                 url,
+                JSON.stringify(meta || {}),
+                now,
+                now
+            );
+        return serialize(getMediaRow(Number(info.lastInsertRowid)));
+    }
+
+    function createYoutube({ url, title, genre, description }) {
+        return createQueuedSource({ sourceType: 'youtube', url, meta: { provider: 'youtube', inputUrl: url }, title, genre, description });
+    }
+
+    function createExternal({ sourceType, url, meta, title, genre, description }) {
+        if (!['vk', 'rutube'].includes(sourceType)) {
+            throw new HttpError(400, 'BAD_SOURCE_TYPE', 'Недопустимый внешний источник');
+        }
+        return createQueuedSource({ sourceType, url, meta, title, genre, description });
+    }
+
+    function createEmbed({ sourceType, url, meta = {}, title, genre, description }) {
+        const embedType = sourceType === 'alloha' ? 'alloha' : 'iframe';
+        const now = Date.now();
+        const hasTitle = Boolean(title && String(title).trim());
+        const finalTitle = hasTitle ? String(title).trim().slice(0, 120) : SOURCE_TITLES[embedType];
+        const info = db
+            .prepare(
+                `INSERT INTO media
+                    (title, title_auto, description, genre, source_type, source_url, source_meta_json,
+                     original_name, status, progress, created_at, updated_at)
+                 VALUES (?, 0, ?, ?, ?, ?, ?, NULL, 'ready', 100, ?, ?)`
+            )
+            .run(
+                finalTitle,
+                (description || '').trim(),
+                (genre || '').trim(),
+                embedType,
+                url,
+                JSON.stringify({ ...meta, provider: embedType, playerUrl: url, control: 'manual' }),
                 now,
                 now
             );
@@ -406,6 +488,7 @@ function createMediaService({ db, config, HttpError, removePosterFile = null }) 
     function getPlaybackMedia(mediaId) {
         const row = getMediaRow(mediaId);
         if (!row) return null;
+        const external = externalDescriptorFromRow(row);
         return {
             id: row.id,
             title: row.title,
@@ -413,7 +496,8 @@ function createMediaService({ db, config, HttpError, removePosterFile = null }) 
             genre: row.genre,
             durationSec: row.duration_sec,
             posterUrl: row.poster_file ? `${mediaBase}/media/${row.id}/poster.jpg?v=${row.updated_at}` : null,
-            streamUrl: `${mediaBase}/media/${row.id}/playback.mp4?v=${row.updated_at}`
+            streamUrl: external ? null : `${mediaBase}/media/${row.id}/playback.mp4?v=${row.updated_at}`,
+            ...(external ? { external } : {})
         };
     }
 
@@ -426,6 +510,8 @@ function createMediaService({ db, config, HttpError, removePosterFile = null }) 
         getMedia,
         createUploaded,
         createYoutube,
+        createExternal,
+        createEmbed,
         updateMedia,
         retryMedia,
         cancelMedia,
@@ -448,5 +534,9 @@ module.exports = {
     diskUsage,
     relToData,
     absFromData,
+    EMBED_SOURCE_TYPES,
+    isManualEmbedRow,
+    externalDescriptorFromRow,
+    parseSourceMeta,
     createMediaService
 };

@@ -15,46 +15,30 @@ const {
     adPatchSchema,
     adOrderSchema,
     youtubeSchema,
+    mediaLinkSchema,
     afishaPosterCreateSchema,
     afishaPosterPatchSchema,
     screeningCreateSchema,
     screeningPatchSchema,
+    screeningVisibilitySchema,
     settingsPatchSchema,
     passwordSchema,
     playbackStartSchema,
     seekSchema,
     restrictionSetSchema,
     restrictionIpOnlySchema,
-    screeningVisibilitySchema,
     queueAddSchema,
     queueOrderSchema,
     encoderPatchSchema,
     formatZodError
 } = require('../util/validation');
 const { extractExtension } = require('../media');
+const { detectSource, isYoutubeUrl } = require('../sources');
 const { updateAd, reorderAds, getAdRow } = require('../ads');
 const { MAX_POSTER_IMAGE_BYTES } = require('../afisha');
 const { getRequestIp } = require('../ip');
 const { listChatMessages, deleteChatMessage, clearChatMessages } = require('../chat');
 const { listVisitors, deleteVisitor, clearVisitors } = require('../visitors');
-
-function isYoutubeUrl(raw) {
-    let url;
-    try {
-        url = new URL(raw);
-    } catch {
-        return false;
-    }
-    if (!['http:', 'https:'].includes(url.protocol)) return false;
-    const host = url.hostname.toLowerCase().replace(/^www\./, '');
-    const path = url.pathname;
-    if (host === 'youtu.be') return /^\/[A-Za-z0-9_-]{6,}/.test(path);
-    if (host === 'youtube.com' || host === 'm.youtube.com') {
-        if (path === '/watch') return Boolean(url.searchParams.get('v'));
-        return /^\/(shorts|live|embed)\/[A-Za-z0-9_-]{6,}/.test(path);
-    }
-    return false;
-}
 
 function decodeOriginalName(name) {
     const raw = String(name || 'video');
@@ -730,6 +714,46 @@ function createAdminRouter({
             });
             bus.emit('admin:refresh');
             res.status(201).json({ item });
+        })
+    );
+
+    router.post(
+        '/media/link',
+        asyncHandler(async (req, res) => {
+            const parsed = mediaLinkSchema.safeParse(req.body);
+            if (!parsed.success) {
+                throw new HttpError(400, 'VALIDATION_ERROR', formatZodError(parsed.error));
+            }
+            const detected = await detectSource(parsed.data.url);
+            let item;
+            if (detected.sourceType === 'youtube') {
+                item = media.createYoutube({
+                    url: detected.url,
+                    title: parsed.data.title || '',
+                    genre: parsed.data.genre || '',
+                    description: parsed.data.description || ''
+                });
+            } else if (detected.sourceType === 'vk' || detected.sourceType === 'rutube') {
+                item = media.createExternal({
+                    sourceType: detected.sourceType,
+                    url: detected.url,
+                    meta: detected.meta,
+                    title: parsed.data.title || '',
+                    genre: parsed.data.genre || '',
+                    description: parsed.data.description || ''
+                });
+            } else {
+                item = media.createEmbed({
+                    sourceType: detected.sourceType,
+                    url: detected.url,
+                    meta: detected.meta,
+                    title: parsed.data.title || '',
+                    genre: parsed.data.genre || '',
+                    description: parsed.data.description || ''
+                });
+            }
+            bus.emit('admin:refresh');
+            res.status(201).json({ item, sourceType: detected.sourceType, provider: detected.provider });
         })
     );
 

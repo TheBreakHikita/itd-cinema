@@ -33,26 +33,42 @@ function ytBaseArgs(config) {
     return args;
 }
 
-function mapYoutubeError(err, config) {
+const SOURCE_NAMES = { youtube: 'YouTube', vk: 'ВК', rutube: 'Rutube' };
+
+function sourceName(sourceType) {
+    return SOURCE_NAMES[sourceType] || 'источника';
+}
+
+function mapYoutubeError(err, config, sourceType = 'youtube') {
     let text = String(err?.message || err || '');
     if (config.ytdlpProxy) text = text.split(config.ytdlpProxy).join('***');
     if (config.ytdlpCookiesFile) text = text.split(config.ytdlpCookiesFile).join('***');
     const lower = text.toLowerCase();
-    if (lower.includes('sign in to confirm') || lower.includes("you're not a bot") || lower.includes('cookies')) {
+    const name = sourceName(sourceType);
+    if (sourceType === 'youtube' && (lower.includes('sign in to confirm') || lower.includes("you're not a bot") || lower.includes('cookies'))) {
         return new UserError('YouTube требует подтверждения (проверка «не бот»). Настройте YTDLP_COOKIES_FILE или прокси.');
     }
-    if (lower.includes('private video')) return new UserError('Видео приватное и недоступно для загрузки.');
+    if (lower.includes('private video') || lower.includes('video is private')) {
+        return new UserError(`Видео ${name} приватное и недоступно для загрузки.`);
+    }
     if (lower.includes('video unavailable') || lower.includes('video is unavailable')) {
-        return new UserError('Видео недоступно на YouTube (удалено или ограничено).');
+        return new UserError(`Видео недоступно на ${name} (удалено или ограничено).`);
     }
     if (lower.includes('age') && lower.includes('confirm')) {
         return new UserError('Видео имеет возрастное ограничение. Нужны cookies для yt-dlp.');
     }
+    if (lower.includes('drm') || lower.includes('protected')) {
+        return new UserError(`Видео ${name} защищено DRM или платным доступом и не может быть загружено.`);
+    }
+    if (lower.includes('live') || lower.includes('is streaming')) {
+        return new UserError(`Прямые эфиры ${name} не поддерживаются. Используйте обычную запись.`);
+    }
     const tail = text.replace(/\s+/g, ' ').trim().slice(0, 600);
-    return new Error(`Ошибка yt-dlp: ${tail}`);
+    return new Error(`Ошибка yt-dlp (${name}): ${tail}`);
 }
 
-async function downloadYoutube(config, url, workDir, { onProgress, onMeta, signal = null }) {
+async function downloadYoutube(config, url, workDir, { onProgress, onMeta, signal = null, sourceType = 'youtube' }) {
+    const name = sourceName(sourceType);
     let info;
     try {
         const { stdout } = await runProcess(
@@ -69,17 +85,17 @@ async function downloadYoutube(config, url, workDir, { onProgress, onMeta, signa
         }
     } catch (err) {
         if (err && err.isCancelled) throw err;
-        throw mapYoutubeError(err, config);
+        throw mapYoutubeError(err, config, sourceType);
     }
 
-    if (!info || typeof info !== 'object') throw new UserError('Не удалось получить данные ролика YouTube');
-    if (info.has_drm) throw new UserError('Видео защищено DRM и не может быть загружено.');
+    if (!info || typeof info !== 'object') throw new UserError(`Не удалось получить данные видео ${name}`);
+    if (info.has_drm) throw new UserError(`Видео ${name} защищено DRM и не может быть загружено.`);
     if (info.is_live === true || ['is_live', 'is_upcoming', 'post_live'].includes(info.live_status)) {
-        throw new UserError('Прямые эфиры и премьеры YouTube не поддерживаются. Используйте обычный видеоролик.');
+        throw new UserError(`Прямые эфиры и премьеры ${name} не поддерживаются. Используйте обычную запись.`);
     }
     const durationSec = Number(info.duration);
     if (!Number.isFinite(durationSec) || durationSec <= 0) {
-        throw new UserError('Не удалось определить длительность ролика YouTube. Прямые эфиры не поддерживаются.');
+        throw new UserError(`Не удалось определить длительность видео ${name}. Прямые эфиры не поддерживаются.`);
     }
 
     if (onMeta) {
@@ -120,7 +136,7 @@ async function downloadYoutube(config, url, workDir, { onProgress, onMeta, signa
         });
     } catch (err) {
         if (err && err.isCancelled) throw err;
-        throw mapYoutubeError(err, config);
+        throw mapYoutubeError(err, config, sourceType);
     }
 
     const files = fs.readdirSync(workDir);
@@ -313,9 +329,10 @@ async function processMediaJob(config, db, row, logger = console, signal = null)
             if (!fs.existsSync(source)) throw new UserError('Исходный файл загрузки не найден. Загрузите файл заново.');
             fs.mkdirSync(workDir, { recursive: true });
         } else {
-            if (!row.source_url) throw new UserError('Не указана ссылка на YouTube');
+            if (!row.source_url) throw new UserError('Не указана ссылка на источник видео');
             setProgress(1);
             const downloaded = await downloadYoutube(config, row.source_url, workDir, {
+                sourceType: row.source_type,
                 onProgress: (percent) => setProgress(1 + (clamp(percent, 0, 100) / 100) * 49),
                 onMeta: ({ title, durationSec }) => {
                     infoDuration = durationSec;
@@ -415,7 +432,9 @@ async function processMediaJob(config, db, row, logger = console, signal = null)
 function claimNext(db) {
     const tx = db.transaction(() => {
         const row = db
-            .prepare("SELECT * FROM media WHERE status = 'queued' AND cancel_requested = 0 ORDER BY id ASC LIMIT 1")
+            .prepare(
+                "SELECT * FROM media WHERE status = 'queued' AND cancel_requested = 0 AND source_type IN ('upload', 'youtube', 'vk', 'rutube') ORDER BY id ASC LIMIT 1"
+            )
             .get();
         if (!row) return null;
         db.prepare("UPDATE media SET status = 'processing', progress = 0, error = NULL, updated_at = ? WHERE id = ?").run(
@@ -496,9 +515,10 @@ async function prepareMediaJob(config, db, row, encodersService, logger = consol
             if (!fs.existsSync(source)) throw new UserError('Исходный файл загрузки не найден. Загрузите файл заново.');
             fs.mkdirSync(workDir, { recursive: true });
         } else {
-            if (!row.source_url) throw new UserError('Не указана ссылка на YouTube');
+            if (!row.source_url) throw new UserError('Не указана ссылка на источник видео');
             setProgress(1);
             const downloaded = await downloadYoutube(config, row.source_url, workDir, {
+                sourceType: row.source_type,
                 onProgress: (percent) => setProgress(1 + (clamp(percent, 0, 100) / 100) * 49),
                 onMeta: ({ title, durationSec }) => {
                     infoDuration = durationSec;
@@ -533,7 +553,7 @@ async function prepareMediaJob(config, db, row, encodersService, logger = consol
             },
             Date.now()
         );
-        logger.log(`[worker] Подготовлено задание #${id} (${isUpload ? 'upload' : 'youtube'})`);
+        logger.log(`[worker] Подготовлено задание #${id} (${isUpload ? 'upload' : row.source_type})`);
         return 'prepared';
     } catch (err) {
         const cancelled = Boolean((err && err.isCancelled) || (signal && signal.aborted) || isJobCancelled(db, id));

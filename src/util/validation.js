@@ -120,6 +120,13 @@ const youtubeSchema = z.object({
     description: optionalText(2000)
 });
 
+const mediaLinkSchema = z.object({
+    url: z.string().trim().min(8, 'Вставьте ссылку или код вставки плеера').max(4000, 'Ссылка или код слишком длинные'),
+    title: optionalText(120),
+    genre: optionalText(60),
+    description: optionalText(2000)
+});
+
 const nullablePositiveInt = z.preprocess(
     (value) => {
         if (value === undefined) return undefined;
@@ -330,6 +337,7 @@ module.exports = {
     adPatchSchema,
     adOrderSchema,
     youtubeSchema,
+    mediaLinkSchema,
     afishaPosterCreateSchema,
     afishaPosterPatchSchema,
     screeningCreateSchema,

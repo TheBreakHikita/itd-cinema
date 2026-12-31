@@ -68,6 +68,7 @@ function createApp({
                     styleSrc: ["'self'", "'unsafe-inline'"],
                     imgSrc: ["'self'", 'data:', 'blob:', ...allowedOrigins.filter((o) => /^https?:\/\//.test(o))],
                     mediaSrc: ["'self'", ...allowedOrigins.filter((o) => /^https?:\/\//.test(o))],
+                    frameSrc: ["'self'", 'https:'],
                     connectSrc: ["'self'", 'ws:', 'wss:', ...allowedOrigins.filter((o) => /^https?:\/\//.test(o))],
                     fontSrc: ["'self'"],
                     objectSrc: ["'none'"],

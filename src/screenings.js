@@ -120,6 +120,7 @@ function createScreeningsService(db, { mediaBase = '', removePosterFile = null }
                 `${SELECT_BASE}
                  WHERE m.id IS NOT NULL
                    AND m.status = 'ready'
+                   AND m.source_type NOT IN ('alloha', 'iframe')
                    AND s.starts_at IS NOT NULL
                    AND s.hidden_from_public = 0
                    AND s.queue_after_id IS NULL
@@ -142,6 +143,7 @@ function createScreeningsService(db, { mediaBase = '', removePosterFile = null }
                    AND s.status = 'scheduled'
                    AND (s.media_id IS NULL OR s.starts_at IS NULL)
                    AND (s.media_id IS NULL OR m.status = 'ready')
+                   AND (s.media_id IS NULL OR m.source_type NOT IN ('alloha', 'iframe'))
                  ORDER BY CASE WHEN s.starts_at IS NULL THEN 1 ELSE 0 END, s.starts_at ASC, s.id ASC`
             )
             .all()
@@ -154,6 +156,7 @@ function createScreeningsService(db, { mediaBase = '', removePosterFile = null }
                 `${SELECT_BASE}
                  WHERE m.id IS NOT NULL
                    AND m.status = 'ready'
+                   AND m.source_type NOT IN ('alloha', 'iframe')
                    AND s.status = 'scheduled'
                    AND (s.queue_after_id IS NOT NULL OR s.queue_position IS NOT NULL)
                  ${QUEUE_ORDER}`
@@ -174,6 +177,7 @@ function createScreeningsService(db, { mediaBase = '', removePosterFile = null }
                    AND s.starts_at > ?
                    AND s.media_id IS NOT NULL
                    AND m.status = 'ready'
+                   AND m.source_type NOT IN ('alloha', 'iframe')
                    AND m.duration_sec > 0
                  ORDER BY s.starts_at ASC, s.id ASC
                  LIMIT 1`
@@ -199,8 +203,17 @@ function createScreeningsService(db, { mediaBase = '', removePosterFile = null }
     }
 
     function assertReadyMedia(mediaId) {
-        const media = db.prepare('SELECT id, status, duration_sec FROM media WHERE id = ?').get(Number(mediaId));
+        const media = db
+            .prepare('SELECT id, status, duration_sec, source_type FROM media WHERE id = ?')
+            .get(Number(mediaId));
         if (!media) throw new HttpError(404, 'MEDIA_NOT_FOUND', 'Фильм не найден');
+        if (media.source_type === 'alloha' || media.source_type === 'iframe') {
+            throw new HttpError(
+                409,
+                'SOURCE_MANUAL_ONLY',
+                'Встроенный плеер запускается только вручную из раздела «Эфир» и не добавляется в расписание'
+            );
+        }
         if (media.status !== 'ready' || !(Number(media.duration_sec) > 0)) {
             throw new HttpError(409, 'MEDIA_NOT_READY', 'В расписание можно добавить только готовый фильм');
         }

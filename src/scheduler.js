@@ -23,6 +23,7 @@ function createScheduler({
                      JOIN screenings a ON a.id = c.queue_after_id
                      WHERE c.status = 'scheduled'
                        AND c.queue_after_id IS NOT NULL
+                       AND m.source_type NOT IN ('alloha', 'iframe')
                        AND a.status = 'completed'
                      ORDER BY CASE WHEN c.queue_after_id = ? THEN 0 ELSE 1 END, c.id ASC
                      LIMIT 1`
@@ -41,6 +42,7 @@ function createScheduler({
                      WHERE c.status = 'scheduled'
                        AND c.queue_after_id IS NULL
                        AND c.queue_position IS NOT NULL
+                       AND m.source_type NOT IN ('alloha', 'iframe')
                      ORDER BY c.queue_position ASC, c.id ASC
                      LIMIT 1`
                 )
@@ -94,6 +96,7 @@ function createScheduler({
                    AND s.auto_start = 1
                    AND s.queue_after_id IS NULL
                    AND s.queue_position IS NULL
+                   AND m.source_type NOT IN ('alloha', 'iframe')
                    AND s.starts_at <= ?
                  ORDER BY s.starts_at ASC, s.id ASC`
             )

@@ -38,6 +38,8 @@
     const video = $('#video-player');
     const videoStandby = $('#video-player-standby');
     const videoWrap = $('#video-wrap');
+    const externalPlayer = $('#external-player');
+    const externalFrame = $('#external-frame');
     const adPill = $('#ad-pill');
     const videoIdle = $('#video-idle');
     const idleDefault = $('#idle-default');
@@ -51,10 +53,7 @@
     const countdownRemaining = $('#countdown-remaining');
     const autoplayGate = $('#autoplay-gate');
     const videoLoading = $('#video-loading');
-    const localPauseOverlay = $('#local-pause-overlay');
-    const localResumeBtn = $('#local-resume-btn');
     const playerControls = $('#player-controls');
-    const playPauseBtn = $('#play-pause-btn');
     const fullscreenBtn = $('#fullscreen-btn');
     const playerVolume = $('#player-volume');
     const volumeBtn = $('#volume-btn');
@@ -183,7 +182,8 @@
         chatSoundEnabled = true;
     }
 
-    let localPaused = false;
+    let currentEmbedUrl = '';
+    let embedMounted = false;
     let pseudoFullscreen = false;
     let controlsHideTimer = null;
     let controlsPointerDown = false;
@@ -836,8 +836,8 @@
         roomLoading.classList.add('hidden');
         hideGate();
         showLoading(false);
-        resetLocalPause();
         pauseAllVideos();
+        unmountExternalPlayer();
     }
 
     function hideBan() {
@@ -881,6 +881,7 @@
         const param = code === 'IP_LIMIT' ? 'ip' : 'viewer';
         slotGranted = false;
         pauseAllVideos();
+        unmountExternalPlayer();
         try {
             socket.disconnect();
         } catch {
@@ -989,8 +990,62 @@
         return Boolean(desired && desired.active);
     }
 
+    function externalOf(state) {
+        return state && state.active && state.media && state.media.external && state.media.external.control === 'manual'
+            ? state.media.external
+            : null;
+    }
+
+    function isManualEmbedActive(state = desired) {
+        return Boolean(externalOf(state));
+    }
+
+    function unmountExternalPlayer() {
+        if (!externalPlayer || !externalFrame) return;
+        embedMounted = false;
+        currentEmbedUrl = '';
+        try {
+            externalFrame.src = 'about:blank';
+        } catch {
+            // ignore
+        }
+        externalPlayer.classList.add('hidden');
+        showLoading(false);
+    }
+
+    function mountExternalPlayer() {
+        const external = externalOf(desired);
+        if (!external || !external.playerUrl || !externalFrame || !externalPlayer) return;
+        const url = String(external.playerUrl);
+        if (embedMounted && currentEmbedUrl === url) {
+            hideGate();
+            externalPlayer.classList.remove('hidden');
+            showLoading(false);
+            return;
+        }
+        currentEmbedUrl = url;
+        embedMounted = true;
+        externalFrame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation');
+        externalFrame.setAttribute('allow', 'autoplay; encrypted-media');
+        externalFrame.setAttribute('referrerpolicy', 'no-referrer');
+        externalFrame.setAttribute('tabindex', '-1');
+        externalFrame.setAttribute('title', (desired.media && desired.media.title) || 'Видео');
+        externalFrame.src = url;
+        externalPlayer.classList.remove('hidden');
+        hideGate();
+        showLoading(true);
+    }
+
+    if (externalFrame) {
+        externalFrame.addEventListener('load', () => {
+            if (!embedMounted || !currentEmbedUrl) return;
+            if (externalFrame.src === 'about:blank') return;
+            showLoading(false);
+        });
+    }
+
     function showGate() {
-        if (localPaused || !desired || !desired.active || !desired.isPlaying) return;
+        if (!desired || !desired.active || !desired.isPlaying) return;
         gateVisible = true;
         autoplayGate.classList.remove('hidden');
     }
@@ -1001,7 +1056,7 @@
     }
 
     function showLoading(show) {
-        videoLoading.classList.toggle('hidden', !show || localPaused);
+        videoLoading.classList.toggle('hidden', !show);
     }
 
     function desiredStreamUrl() {
@@ -1066,6 +1121,7 @@
     function updateVolumeUi() {
         const muted = effectiveMuted();
         const level = playerVolumeValue >= 0.5 ? 'high' : 'low';
+        const embed = isManualEmbedActive();
         playerControls.dataset.muted = String(muted);
         playerControls.dataset.volumeLevel = level;
         const sliderValue = Math.round(playerVolumeValue * 100);
@@ -1073,7 +1129,8 @@
         const label = muted ? 'Включить звук' : 'Выключить звук';
         volumeBtn.setAttribute('aria-label', label);
         volumeBtn.title = label;
-        playerVolume.dataset.disabled = String(!volumeAdjustable);
+        playerVolume.dataset.disabled = String(!volumeAdjustable || embed);
+        playerVolume.classList.toggle('hidden', embed);
     }
 
     function applyAudioSettings() {
@@ -1130,7 +1187,9 @@
     }
 
     function shouldAutoHideControls() {
-        if (!isPlaybackActive() || localPaused || !desired || !desired.isPlaying || (!isStaleActiveSource() && activeVideo.paused)) return false;
+        if (!isPlaybackActive() || !desired || !desired.isPlaying) return false;
+        const embed = isManualEmbedActive();
+        if (!embed && !isStaleActiveSource() && activeVideo.paused) return false;
         if (controlsPointerDown) return false;
         if (isKeyboardFocusInsideControls()) return false;
         return true;
@@ -1156,20 +1215,17 @@
 
     function updatePlayerControls() {
         const active = isPlaybackActive();
+        const embed = isManualEmbedActive();
         playerControls.classList.toggle('hidden', !active);
+        playerControls.dataset.embed = String(embed);
         if (!active) {
             videoWrap.classList.remove('controls-visible');
             videoWrap.classList.remove('cursor-hidden');
             clearControlsHideTimer();
         }
-        const paused = localPaused || !active || !desired || !desired.isPlaying || (!isStaleActiveSource() && activeVideo.paused);
+        const paused = !active || !desired || !desired.isPlaying || (!embed && !isStaleActiveSource() && activeVideo.paused);
         if (paused) videoWrap.classList.remove('cursor-hidden');
-        playerControls.dataset.paused = String(Boolean(paused));
-        const canToggle = active && Boolean(desired && desired.isPlaying);
-        playPauseBtn.disabled = !canToggle && !localPaused;
-        const label = localPaused ? 'Продолжить' : 'Пауза';
-        playPauseBtn.setAttribute('aria-label', label);
-        playPauseBtn.title = label;
+        playerVolume.classList.toggle('hidden', embed);
     }
 
     function showPlayerControls({ autoHide = true } = {}) {
@@ -1179,39 +1235,6 @@
         videoWrap.classList.add('controls-visible');
         clearControlsHideTimer();
         if (autoHide) scheduleControlsHide();
-    }
-
-    function resetLocalPause() {
-        localPaused = false;
-        localPauseOverlay.classList.add('hidden');
-        updatePlayerControls();
-    }
-
-    function pauseLocalPlayback() {
-        if (localPaused || !desired || !desired.active || !desired.isPlaying) return;
-        localPaused = true;
-        hideGate();
-        showLoading(false);
-        localPauseOverlay.classList.remove('hidden');
-        try {
-            activeVideo.pause();
-        } catch {
-            // ignore
-        }
-        updatePlayerControls();
-        showPlayerControls({ autoHide: false });
-    }
-
-    function resumeLocalPlayback() {
-        if (!localPaused) return;
-        localPaused = false;
-        localPauseOverlay.classList.add('hidden');
-        updatePlayerControls();
-        if (desired && desired.active && desired.isPlaying) {
-            syncNow(true);
-            if (activeVideo.paused) tryPlay();
-        }
-        showPlayerControls();
     }
 
     function computeTarget(state) {
@@ -1225,12 +1248,12 @@
     }
 
     function tryPlay() {
-        if (!slotGranted || localPaused || !desired || !desired.active || !desired.isPlaying) return;
+        if (!slotGranted || !desired || !desired.active || !desired.isPlaying || isManualEmbedActive()) return;
         if (isStaleActiveSource()) return;
         const promise = activeVideo.play();
         if (promise && typeof promise.catch === 'function') {
             promise.catch(() => {
-                if (!localPaused && desired && desired.active && desired.isPlaying) showGate();
+                if (desired && desired.active && desired.isPlaying && !isManualEmbedActive()) showGate();
             });
         }
     }
@@ -1241,16 +1264,8 @@
             showLoading(false);
             return;
         }
-        if (localPaused) {
-            hideGate();
+        if (isManualEmbedActive()) {
             showLoading(false);
-            if (!activeVideo.paused) {
-                try {
-                    activeVideo.pause();
-                } catch {
-                    // ignore
-                }
-            }
             updatePlayerControls();
             return;
         }
@@ -1645,12 +1660,12 @@
         currentStreamUrl = url;
         currentMediaId = desired.mediaId;
         showLoading(false);
-        if (desired.isPlaying && !localPaused) {
+        if (desired.isPlaying) {
             hideGate();
             const promise = activeVideo.play();
             if (promise && typeof promise.catch === 'function') {
                 promise.catch(() => {
-                    if (!localPaused && desired && desired.active && desired.isPlaying) showGate();
+                    if (desired && desired.active && desired.isPlaying) showGate();
                 });
             }
         } else {
@@ -1755,11 +1770,12 @@
     function applyPlayback(state, { immediate = true } = {}) {
         desired = state;
         if (!state || !state.active) {
-            resetLocalPause();
             hideGate();
             showLoading(false);
             renderAdPill(null, false);
             videoWrap.classList.remove('is-active');
+            videoWrap.classList.remove('has-external');
+            unmountExternalPlayer();
             resetPlaybackVideos();
             if (isFullscreenActive()) exitFullscreen();
             videoIdle.classList.remove('hidden');
@@ -1776,6 +1792,7 @@
         const media = state.media || {};
         const isAd = state.phase === 'ad';
         const isIntro = state.phase === 'intro';
+        const external = externalOf(state);
         videoIdle.classList.add('hidden');
         videoWrap.classList.add('is-active');
         renderAdPill(isAd ? state.ad : null, isAd);
@@ -1783,7 +1800,8 @@
         const metaParts = [];
         if (isAd || isIntro) metaParts.push(`Скоро: ${media.title || 'фильм'}`);
         else if (media.genre) metaParts.push(media.genre);
-        if (state.durationSec) metaParts.push(formatDuration(state.durationSec));
+        if (external) metaParts.push('внешний плеер');
+        else if (state.durationSec) metaParts.push(formatDuration(state.durationSec));
         metaParts.push(settings.hallName);
         nowMeta.textContent = metaParts.join(' · ');
         nowStatus.textContent = isAd
@@ -1799,10 +1817,42 @@
                 : 'Пауза';
         nowStatus.className = `badge ${state.isPlaying ? 'badge-live' : 'badge-paused'}`;
 
+        if (external) {
+            if (embedMounted && currentEmbedUrl !== external.playerUrl) {
+                unmountExternalPlayer();
+                resetPlaybackVideos();
+            } else if (!embedMounted && (currentStreamUrl || pendingStreamUrl)) {
+                resetPlaybackVideos();
+            }
+            videoWrap.classList.add('has-external');
+            currentMediaId = state.mediaId;
+            if (!embedMounted) {
+                videoWrap.style.backgroundImage = media.posterUrl
+                    ? `url("${assetUrl(media.posterUrl).replace(/"/g, '\\"')}")`
+                    : '';
+                videoWrap.style.backgroundSize = 'contain';
+                videoWrap.style.backgroundPosition = 'center';
+                videoWrap.style.backgroundRepeat = 'no-repeat';
+                if (state.isPlaying) showGate();
+                else hideGate();
+            } else {
+                hideGate();
+            }
+            updatePlayerControls();
+            showPlayerControls();
+            updateCountdownUi();
+            return;
+        }
+
+        if (embedMounted || currentEmbedUrl || videoWrap.classList.contains('has-external')) {
+            unmountExternalPlayer();
+            videoWrap.classList.remove('has-external');
+            resetPlaybackVideos();
+        }
+
         const sameMedia = currentMediaId !== null && currentMediaId === state.mediaId;
         const resolvedUrl = media.streamUrl ? assetUrl(media.streamUrl) : '';
         if (resolvedUrl && resolvedUrl !== currentStreamUrl) {
-            if (!sameMedia) resetLocalPause();
             hideGate();
             prepareStream(resolvedUrl, assetUrl(media.posterUrl) || '');
         } else if (resolvedUrl) {
@@ -1895,7 +1945,7 @@
         });
         item.addEventListener('waiting', () => {
             if (item !== activeVideo) return;
-            if (desired && desired.active && desired.isPlaying && !localPaused) showLoading(true);
+            if (desired && desired.active && desired.isPlaying) showLoading(true);
         });
         item.addEventListener('seeked', () => {
             if (item === activeVideo) syncNow(false);
@@ -1903,11 +1953,10 @@
         item.addEventListener('pause', () => {
             if (item !== activeVideo) return;
             updatePlayerControls();
-            if (localPaused) return;
             if (isStaleActiveSource()) return;
             if (slotGranted && desired && desired.active && desired.isPlaying && !item.ended && !gateVisible) {
                 setTimeout(() => {
-                    if (!localPaused && desired && desired.active && desired.isPlaying && activeVideo.paused) tryPlay();
+                    if (desired && desired.active && desired.isPlaying && activeVideo.paused) tryPlay();
                 }, 250);
             }
         });
@@ -1938,18 +1987,17 @@
     allVideos().forEach(bindVideoEvents);
 
     autoplayGate.addEventListener('click', () => {
-        if (localPaused) return;
+        if (isManualEmbedActive()) {
+            mountExternalPlayer();
+            updatePlayerControls();
+            showPlayerControls();
+            return;
+        }
         hideGate();
         tryPlay();
         setTimeout(() => syncNow(true), 150);
     });
 
-    playPauseBtn.addEventListener('click', () => {
-        if (localPaused) resumeLocalPlayback();
-        else pauseLocalPlayback();
-        showPlayerControls();
-    });
-    localResumeBtn.addEventListener('click', () => resumeLocalPlayback());
     fullscreenBtn.addEventListener('click', () => {
         toggleFullscreen();
         showPlayerControls();
@@ -2161,6 +2209,7 @@
         slotGranted = false;
         entryInProgress = false;
         pauseAllVideos();
+        unmountExternalPlayer();
         hideGate();
         showLoading(false);
         if (!banActive) connBanner.classList.remove('hidden');

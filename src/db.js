@@ -31,8 +31,9 @@ CREATE TABLE IF NOT EXISTS media (
     description TEXT NOT NULL DEFAULT '',
     genre TEXT NOT NULL DEFAULT '',
     kind TEXT NOT NULL DEFAULT 'movie' CHECK (kind IN ('movie', 'intro')),
-    source_type TEXT NOT NULL CHECK (source_type IN ('upload', 'youtube')),
+    source_type TEXT NOT NULL CHECK (source_type IN ('upload', 'youtube', 'vk', 'rutube', 'alloha', 'iframe')),
     source_url TEXT,
+    source_meta_json TEXT NOT NULL DEFAULT '{}',
     original_name TEXT,
     source_path TEXT,
     playback_file TEXT,
@@ -241,6 +242,52 @@ function rebuildScreenings(db) {
     `);
 }
 
+function rebuildMedia(db) {
+    db.exec(`
+        DROP TABLE IF EXISTS media_new;
+        CREATE TABLE media_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            title_auto INTEGER NOT NULL DEFAULT 0,
+            description TEXT NOT NULL DEFAULT '',
+            genre TEXT NOT NULL DEFAULT '',
+            kind TEXT NOT NULL DEFAULT 'movie' CHECK (kind IN ('movie', 'intro')),
+            source_type TEXT NOT NULL CHECK (source_type IN ('upload', 'youtube', 'vk', 'rutube', 'alloha', 'iframe')),
+            source_url TEXT,
+            source_meta_json TEXT NOT NULL DEFAULT '{}',
+            original_name TEXT,
+            source_path TEXT,
+            playback_file TEXT,
+            poster_file TEXT,
+            duration_sec REAL,
+            width INTEGER,
+            height INTEGER,
+            size_bytes INTEGER,
+            status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'processing', 'ready', 'failed')),
+            progress INTEGER NOT NULL DEFAULT 0,
+            error TEXT,
+            cancel_requested INTEGER NOT NULL DEFAULT 0,
+            remote_priority INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        INSERT INTO media_new
+            (id, title, title_auto, description, genre, kind, source_type, source_url, source_meta_json,
+             original_name, source_path, playback_file, poster_file, duration_sec, width, height, size_bytes,
+             status, progress, error, cancel_requested, remote_priority, created_at, updated_at)
+        SELECT id, title, title_auto, description, genre, kind, source_type, source_url, source_meta_json,
+               original_name, source_path, playback_file, poster_file, duration_sec, width, height, size_bytes,
+               status, progress, error, cancel_requested, remote_priority, created_at, updated_at
+        FROM media;
+        DROP TABLE media;
+        ALTER TABLE media_new RENAME TO media;
+        CREATE INDEX IF NOT EXISTS idx_media_status ON media(status);
+        UPDATE sqlite_sequence
+        SET seq = (SELECT COALESCE(MAX(id), 0) FROM media)
+        WHERE name = 'media';
+    `);
+}
+
 function migrateAfishaPosters(db, mediaDir) {
     const rows = db.prepare('SELECT * FROM afisha_posters ORDER BY id ASC').all();
     if (!rows.length) return;
@@ -330,6 +377,31 @@ function migrate(db, { mediaDir = null } = {}) {
         if (!hasColumn(db, 'media', 'kind')) {
             db.exec("ALTER TABLE media ADD COLUMN kind TEXT NOT NULL DEFAULT 'movie'");
         }
+        if (!hasColumn(db, 'media', 'source_meta_json')) {
+            db.exec("ALTER TABLE media ADD COLUMN source_meta_json TEXT NOT NULL DEFAULT '{}'");
+        }
+        const mediaColumnDefaults = [
+            ['title_auto', 'INTEGER NOT NULL DEFAULT 0'],
+            ['description', "TEXT NOT NULL DEFAULT ''"],
+            ['genre', "TEXT NOT NULL DEFAULT ''"],
+            ['source_type', "TEXT NOT NULL DEFAULT 'upload'"],
+            ['source_url', 'TEXT'],
+            ['original_name', 'TEXT'],
+            ['source_path', 'TEXT'],
+            ['playback_file', 'TEXT'],
+            ['poster_file', 'TEXT'],
+            ['duration_sec', 'REAL'],
+            ['width', 'INTEGER'],
+            ['height', 'INTEGER'],
+            ['size_bytes', 'INTEGER'],
+            ['progress', 'INTEGER NOT NULL DEFAULT 0'],
+            ['error', 'TEXT']
+        ];
+        for (const [column, definition] of mediaColumnDefaults) {
+            if (!hasColumn(db, 'media', column)) {
+                db.exec(`ALTER TABLE media ADD COLUMN ${column} ${definition}`);
+            }
+        }
         if (!hasColumn(db, 'playback', 'phase')) {
             db.exec("ALTER TABLE playback ADD COLUMN phase TEXT NOT NULL DEFAULT 'feature'");
         }
@@ -381,6 +453,18 @@ function migrate(db, { mediaDir = null } = {}) {
         }
     });
     pre();
+
+    const mediaSql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'media'").get();
+    const needsMediaRebuild = Boolean(mediaSql && !String(mediaSql.sql || '').includes("'vk'"));
+    if (needsMediaRebuild) {
+        db.pragma('foreign_keys = OFF');
+        try {
+            const tx = db.transaction(() => rebuildMedia(db));
+            tx();
+        } finally {
+            db.pragma('foreign_keys = ON');
+        }
+    }
 
     const screeningsInfo = db.prepare('PRAGMA table_info(screenings)').all();
     const needsScreeningsRebuild = screeningsInfo.some(
