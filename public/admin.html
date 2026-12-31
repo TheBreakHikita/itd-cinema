@@ -7,11 +7,12 @@
     <meta name="robots" content="noindex, nofollow">
     <title>Админ-панель — ИТД Cinema</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-    <link rel="stylesheet" href="/style.css?v=20261231-1">
+    <link rel="stylesheet" href="/style.css?v=20261231-2">
     <script src="/config.js"></script>
     <script src="/js/common.js?v=20261226-1" defer></script>
     <script src="/js/snow.js?v=20261226-1" defer></script>
-    <script src="/js/admin.js?v=20261231-1" defer></script>
+    <script src="/js/schedule-timeline.js?v=20261231-2" defer></script>
+    <script src="/js/admin.js?v=20261231-2" defer></script>
 </head>
 <body class="admin-page">
     <header class="topbar">
@@ -439,6 +440,24 @@
                             <button id="screening-cancel-edit" class="btn btn-ghost hidden" type="button">Отменить редактирование</button>
                         </div>
                     </form>
+                </div>
+
+                <div class="panel timeline-panel">
+                    <div class="panel-head timeline-panel-head">
+                        <h2>Расписание на день</h2>
+                        <div class="timeline-nav" aria-label="Выбор даты расписания">
+                            <button id="timeline-prev-btn" class="btn btn-secondary btn-small timeline-nav-btn" type="button" aria-label="Предыдущий день" title="Предыдущий день">←</button>
+                            <span id="timeline-date-label" class="timeline-date-label" aria-live="polite"></span>
+                            <button id="timeline-next-btn" class="btn btn-secondary btn-small timeline-nav-btn" type="button" aria-label="Следующий день" title="Следующий день">→</button>
+                            <button id="timeline-today-btn" class="btn btn-ghost btn-small" type="button">Сегодня</button>
+                        </div>
+                    </div>
+                    <div id="timeline-scroll" class="timeline-scroll">
+                        <div id="schedule-timeline" class="timeline"></div>
+                    </div>
+                    <div id="timeline-empty" class="empty-state empty-state-small hidden">На эту дату нет сеансов с фильмом, временем и продолжительностью.</div>
+                    <div id="timeline-legend" class="timeline-legend" aria-label="Обозначения сеансов"></div>
+                    <div id="timeline-tooltip" class="timeline-tooltip hidden" role="tooltip"></div>
                 </div>
 
                 <div class="panel">

@@ -14,11 +14,14 @@
         formatDuration,
         formatBytes,
         formatDateTime,
+        formatDateKey,
         formatRestrictionUntil,
         toLocalInput,
         createClock,
         statusLabel
     } = window.ITD;
+
+    const TIMELINE = window.ITD_TIMELINE;
 
     // --- DOM ---
     const adminLogin = $('#admin-login');
@@ -170,6 +173,15 @@
     const screeningSubmit = $('#screening-submit');
     const screeningCancelEdit = $('#screening-cancel-edit');
     const screeningsList = $('#screenings-list');
+    const timelineScroll = $('#timeline-scroll');
+    const scheduleTimeline = $('#schedule-timeline');
+    const timelineEmpty = $('#timeline-empty');
+    const timelineLegend = $('#timeline-legend');
+    const timelineTooltip = $('#timeline-tooltip');
+    const timelineDateLabel = $('#timeline-date-label');
+    const timelinePrevBtn = $('#timeline-prev-btn');
+    const timelineNextBtn = $('#timeline-next-btn');
+    const timelineTodayBtn = $('#timeline-today-btn');
 
     const queueMedia = $('#queue-media');
     const queueAddBtn = $('#queue-add-btn');
@@ -259,6 +271,8 @@
     let pendingScreeningPosterFile = null;
     let pendingAfishaFile = null;
     let screeningAutoDefault = true;
+    let timelineDateKey = '';
+    let activeTimelineBar = null;
 
     function initSocket() {
         if (socket) return;
@@ -2682,10 +2696,173 @@
         }
     }
 
+    // --- Полоска расписания на день ---
+    const TIMELINE_LANE_HEIGHT = 38;
+    const TIMELINE_LANE_GAP = 6;
+    const TIMELINE_LANE_STEP = TIMELINE_LANE_HEIGHT + TIMELINE_LANE_GAP;
+    const TIMELINE_TRACK_PAD = 8;
+
+    function timelineTodayKey() {
+        const tz = (state && state.settings && state.settings.timezone) || 'Europe/Moscow';
+        return formatDateKey(Date.now(), tz);
+    }
+
+    function hideTimelineTooltip() {
+        if (activeTimelineBar) {
+            activeTimelineBar.classList.remove('is-active');
+            activeTimelineBar = null;
+        }
+        if (!timelineTooltip) return;
+        timelineTooltip.classList.add('hidden');
+        timelineTooltip.textContent = '';
+    }
+
+    function positionTimelineTooltip(bar) {
+        if (!timelineTooltip) return;
+        const rect = bar.getBoundingClientRect();
+        const tipRect = timelineTooltip.getBoundingClientRect();
+        const margin = 8;
+        let left = rect.left + rect.width / 2 - tipRect.width / 2;
+        left = Math.max(margin, Math.min(left, window.innerWidth - tipRect.width - margin));
+        let top = rect.top - tipRect.height - 10;
+        if (top < margin) top = rect.bottom + 10;
+        top = Math.max(margin, Math.min(top, window.innerHeight - tipRect.height - margin));
+        timelineTooltip.style.left = `${Math.round(left)}px`;
+        timelineTooltip.style.top = `${Math.round(top)}px`;
+    }
+
+    function showTimelineTooltip(bar, item) {
+        if (!timelineTooltip || !item) return;
+        if (activeTimelineBar && activeTimelineBar !== bar) activeTimelineBar.classList.remove('is-active');
+        activeTimelineBar = bar;
+        bar.classList.add('is-active');
+        timelineTooltip.textContent = '';
+
+        const title = document.createElement('strong');
+        title.className = 'timeline-tooltip-title';
+        title.textContent = item.title;
+        timelineTooltip.appendChild(title);
+
+        const rows = [
+            ['Начало:', TIMELINE.formatClock(item.actualStartMin)],
+            ['Конец:', TIMELINE.formatClock(item.actualEndMin)],
+            ['Длительность:', formatDuration(item.durationSec)]
+        ];
+        for (const [label, value] of rows) {
+            const row = document.createElement('span');
+            row.className = 'timeline-tooltip-row';
+            const key = document.createElement('span');
+            key.className = 'timeline-tooltip-key';
+            key.textContent = label;
+            const val = document.createElement('span');
+            val.textContent = value;
+            row.append(key, val);
+            timelineTooltip.appendChild(row);
+        }
+        timelineTooltip.classList.remove('hidden');
+        positionTimelineTooltip(bar);
+    }
+
+    function renderScheduleTimeline() {
+        if (!state || !TIMELINE || !scheduleTimeline) return;
+        hideTimelineTooltip();
+        const tz = state.settings.timezone || 'Europe/Moscow';
+        const todayKey = timelineTodayKey();
+        if (!timelineDateKey) timelineDateKey = todayKey;
+        const layout = TIMELINE.buildDayLayout({
+            screenings: state.screenings || [],
+            dayKey: timelineDateKey,
+            timezone: tz
+        });
+        timelineDateLabel.textContent = TIMELINE.formatDayKeyLabel(timelineDateKey, todayKey);
+        timelineTodayBtn.disabled = timelineDateKey === todayKey;
+        scheduleTimeline.textContent = '';
+        timelineLegend.textContent = '';
+
+        if (!layout.items.length) {
+            timelineEmpty.classList.remove('hidden');
+            timelineScroll.classList.add('hidden');
+            return;
+        }
+        timelineEmpty.classList.add('hidden');
+        timelineScroll.classList.remove('hidden');
+
+        const axis = makeEl('div', 'timeline-axis');
+        for (let hour = 0; hour <= 24; hour += 2) {
+            const tick = makeEl('span', 'timeline-axis-tick', `${String(hour).padStart(2, '0')}:00`);
+            if (hour === 0) tick.classList.add('is-first');
+            if (hour === 24) tick.classList.add('is-last');
+            tick.style.left = `${(hour / 24) * 100}%`;
+            axis.appendChild(tick);
+        }
+
+        const laneCount = Math.max(1, layout.lanes);
+        const trackHeight =
+            TIMELINE_TRACK_PAD * 2 +
+            laneCount * TIMELINE_LANE_HEIGHT +
+            (laneCount - 1) * TIMELINE_LANE_GAP;
+        const track = makeEl('div', 'timeline-track');
+        track.style.height = `${trackHeight}px`;
+
+        for (let hour = 0; hour <= 24; hour += 1) {
+            const line = makeEl('span', `timeline-grid-line${hour % 3 === 0 ? ' is-major' : ''}`);
+            line.style.left = `${(hour / 24) * 100}%`;
+            track.appendChild(line);
+        }
+
+        for (const item of layout.items) {
+            const bar = document.createElement('button');
+            bar.type = 'button';
+            bar.className = `timeline-bar timeline-bar-${item.status}${
+                item.continuedFromPrevDay ? ' is-clipped-start' : ''
+            }${item.continuesNextDay ? ' is-clipped-end' : ''}`;
+            bar.style.left = `${(item.startMin / TIMELINE.MINUTES_PER_DAY) * 100}%`;
+            bar.style.width = `${((item.endMin - item.startMin) / TIMELINE.MINUTES_PER_DAY) * 100}%`;
+            bar.style.top = `${TIMELINE_TRACK_PAD + item.lane * TIMELINE_LANE_STEP}px`;
+            bar.style.background = item.color;
+            bar.setAttribute(
+                'aria-label',
+                `${item.title}: начало ${TIMELINE.formatClock(item.actualStartMin)}, конец ${TIMELINE.formatClock(
+                    item.actualEndMin
+                )}`
+            );
+            if (item.endMin - item.startMin >= 90) {
+                bar.appendChild(makeEl('span', 'timeline-bar-title', item.title));
+            }
+            const show = () => showTimelineTooltip(bar, item);
+            bar.addEventListener('mouseenter', show);
+            bar.addEventListener('focus', show);
+            bar.addEventListener('click', show);
+            bar.addEventListener('mouseleave', () => {
+                if (activeTimelineBar === bar) hideTimelineTooltip();
+            });
+            bar.addEventListener('blur', () => {
+                if (activeTimelineBar === bar) hideTimelineTooltip();
+            });
+            track.appendChild(bar);
+
+            const legendItem = makeEl('div', 'timeline-legend-item');
+            const swatch = makeEl('span', 'timeline-legend-swatch');
+            swatch.style.background = item.color;
+            const name = makeEl('span', 'timeline-legend-title', item.title);
+            name.title = item.title;
+            const time = makeEl(
+                'span',
+                'timeline-legend-time',
+                `${TIMELINE.formatClock(item.actualStartMin)} — ${TIMELINE.formatClock(item.actualEndMin)}`
+            );
+            legendItem.append(swatch, name, time);
+            timelineLegend.appendChild(legendItem);
+        }
+
+        scheduleTimeline.append(axis, track);
+    }
+
     function renderScreenings() {
         const tz = state.settings.timezone;
         screeningTzHint.textContent = `Время указывается по часовому поясу: ${tz}`;
         fillScreeningMediaOptions();
+        renderScheduleTimeline();
 
         screeningsList.textContent = '';
         const items = state.screenings || [];
@@ -3117,6 +3294,31 @@
     screeningMedia.addEventListener('change', updateScreeningAutoState);
     screeningCancelEdit.addEventListener('click', resetScreeningForm);
 
+    if (TIMELINE && timelinePrevBtn) {
+        timelinePrevBtn.addEventListener('click', () => {
+            timelineDateKey = TIMELINE.shiftDayKey(timelineDateKey || timelineTodayKey(), -1);
+            renderScheduleTimeline();
+        });
+        timelineNextBtn.addEventListener('click', () => {
+            timelineDateKey = TIMELINE.shiftDayKey(timelineDateKey || timelineTodayKey(), 1);
+            renderScheduleTimeline();
+        });
+        timelineTodayBtn.addEventListener('click', () => {
+            timelineDateKey = timelineTodayKey();
+            renderScheduleTimeline();
+        });
+        timelineScroll.addEventListener('scroll', hideTimelineTooltip, { passive: true });
+        document.addEventListener('click', (e) => {
+            if (timelineTooltip.classList.contains('hidden')) return;
+            if (e.target && e.target.closest && e.target.closest('.timeline-bar')) return;
+            hideTimelineTooltip();
+        });
+        window.addEventListener('resize', hideTimelineTooltip);
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') hideTimelineTooltip();
+        });
+    }
+
     screeningForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         if (screeningSubmitting) return;
@@ -3185,6 +3387,9 @@
                 }
             } else {
                 resetScreeningForm();
+            }
+            if (savedItem && savedItem.startsAt) {
+                timelineDateKey = formatDateKey(savedItem.startsAt, state.settings.timezone);
             }
             refreshState();
         } catch (err) {

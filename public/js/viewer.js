@@ -28,6 +28,7 @@
     const emojiGrid = $('#emoji-grid');
     const emojiEmpty = $('#emoji-empty');
     const logoutBtn = $('#logout-btn');
+    const nickChangeEmoji = $('#nick-change-emoji');
     const banOverlay = $('#ban-overlay');
     const banReason = $('#ban-reason');
     const banUntil = $('#ban-until');
@@ -266,10 +267,23 @@
         }
     }
 
+    function updateNickButton() {
+        if (!logoutBtn) return;
+        const emoji = isValidEmoji(playerEmoji) ? playerEmoji : '';
+        logoutBtn.classList.toggle('has-emoji', Boolean(emoji));
+        if (nickChangeEmoji) {
+            nickChangeEmoji.textContent = emoji;
+            nickChangeEmoji.classList.toggle('hidden', !emoji);
+        }
+        logoutBtn.setAttribute('aria-label', 'Сменить ник');
+        logoutBtn.title = 'Сменить ник';
+    }
+
     function selectPlayerEmoji(value) {
         const next = String(value || '').trim();
         playerEmoji = isValidEmoji(next) ? next : '';
         updateEmojiButton();
+        updateNickButton();
         persistPlayerEmoji();
     }
 
@@ -446,11 +460,11 @@
         if (!chatSoundBtn) return;
         chatSoundBtn.setAttribute('aria-pressed', String(chatSoundEnabled));
         const label = chatSoundEnabled
-            ? 'Выключить звук уведомлений чата'
-            : 'Включить звук уведомлений чата';
+            ? 'Выключить уведомления чата'
+            : 'Включить уведомления чата';
         chatSoundBtn.title = label;
         chatSoundBtn.setAttribute('aria-label', label);
-        if (chatSoundLabel) chatSoundLabel.textContent = chatSoundEnabled ? 'Звук вкл' : 'Звук выкл';
+        if (chatSoundLabel) chatSoundLabel.textContent = 'Уведы';
     }
 
     function stopChatSound() {
@@ -868,6 +882,7 @@
         loginOverlay.classList.add('hidden');
         cinemaRoom.classList.remove('hidden');
         logoutBtn.classList.remove('hidden');
+        updateNickButton();
         if (nickname) document.documentElement.classList.add('has-saved-nick');
         scrollChatToBottom();
         setTimeout(() => {
@@ -976,6 +991,7 @@
                 localStorage.setItem('sync_cinema_nickname', nickname);
                 persistPlayerEmoji();
                 updateEmojiButton();
+                updateNickButton();
                 joined = true;
                 hideLoginError();
                 hideBan();
@@ -2312,6 +2328,7 @@
     (async function init() {
         syncViewport({ forceBase: true });
         updateEmojiButton();
+        updateNickButton();
         if (!EMOJI_CATALOG.length) emojiPickerBtn.disabled = true;
         configureVolumeSupport();
         videoWrap.classList.remove('is-active');

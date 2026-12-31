@@ -306,22 +306,27 @@ input[type="datetime-local"]::-webkit-calendar-picker-indicator {
     justify-content: flex-end;
 }
 
-.nick-change-btn {
-    background: rgba(10, 132, 255, 0.14);
-    border-color: rgba(10, 132, 255, 0.55);
-    color: #9ecbff;
-}
-
-.nick-change-btn:hover {
-    background: rgba(10, 132, 255, 0.26);
-    border-color: rgba(10, 132, 255, 0.85);
-    color: #fff;
-    box-shadow: 0 0 14px rgba(10, 132, 255, 0.22);
-}
-
 .nick-change-btn:focus-visible {
-    outline: 2px solid var(--blue);
+    outline: 2px solid rgba(255, 255, 255, 0.65);
     outline-offset: 2px;
+}
+
+.nick-change-btn.has-emoji {
+    min-width: 44px;
+    padding-left: 12px;
+    padding-right: 12px;
+    font-size: 18px;
+    line-height: 1;
+}
+
+.nick-change-btn.has-emoji .label-long,
+.nick-change-btn.has-emoji .label-short {
+    display: none;
+}
+
+.nick-change-emoji {
+    font-size: 18px;
+    line-height: 1;
 }
 
 .conn-banner {
@@ -3766,4 +3771,260 @@ body.viewer-page.keyboard-open .chat-messages {
     display: block;
     pointer-events: none;
     z-index: 1400;
+}
+
+/* ===== Полоска расписания на день (админка) ===== */
+.timeline-panel {
+    overflow: visible;
+}
+
+.timeline-panel-head {
+    align-items: flex-start;
+    flex-wrap: wrap;
+}
+
+.timeline-nav {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.timeline-nav-btn {
+    min-width: 36px;
+    padding-left: 10px;
+    padding-right: 10px;
+    line-height: 1;
+}
+
+.timeline-date-label {
+    min-width: 190px;
+    text-align: center;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.25;
+    color: var(--text);
+}
+
+.timeline-scroll {
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-bottom: 4px;
+    scrollbar-color: var(--border) transparent;
+    -webkit-overflow-scrolling: touch;
+}
+
+.timeline {
+    min-width: 960px;
+    padding: 8px 0 4px;
+}
+
+.timeline-axis {
+    position: relative;
+    height: 24px;
+    margin: 0 20px;
+}
+
+.timeline-axis-tick {
+    position: absolute;
+    top: 0;
+    transform: translateX(-50%);
+    font-size: 11px;
+    line-height: 1;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.timeline-axis-tick.is-first {
+    transform: none;
+}
+
+.timeline-axis-tick.is-last {
+    transform: translateX(-100%);
+}
+
+.timeline-track {
+    position: relative;
+    margin: 0 20px;
+    border: 1px solid var(--border-soft);
+    border-radius: 10px;
+    background: rgba(0, 0, 0, 0.28);
+    overflow: hidden;
+}
+
+.timeline-grid-line {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: rgba(255, 255, 255, 0.05);
+    pointer-events: none;
+}
+
+.timeline-grid-line.is-major {
+    background: rgba(255, 255, 255, 0.12);
+}
+
+.timeline-bar {
+    position: absolute;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    height: 38px;
+    min-width: 6px;
+    padding: 0 8px;
+    border: 1px solid rgba(255, 255, 255, 0.32);
+    border-radius: 8px;
+    color: #0d0d10;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    text-align: left;
+    overflow: hidden;
+    cursor: pointer;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
+    transition: filter 0.15s, transform 0.12s, box-shadow 0.15s;
+    -webkit-appearance: none;
+    appearance: none;
+}
+
+.timeline-bar:hover,
+.timeline-bar:focus-visible,
+.timeline-bar.is-active {
+    filter: brightness(1.12);
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.8), 0 4px 14px rgba(0, 0, 0, 0.35);
+    z-index: 2;
+    outline: none;
+}
+
+.timeline-bar:active {
+    transform: translateY(1px);
+}
+
+.timeline-bar-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    pointer-events: none;
+    text-shadow: 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.timeline-bar-completed {
+    opacity: 0.55;
+}
+
+.timeline-bar-playing {
+    border-color: #fff;
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.35), 0 4px 14px rgba(0, 0, 0, 0.3);
+}
+
+.timeline-bar.is-clipped-start {
+    border-top-left-radius: 2px;
+    border-bottom-left-radius: 2px;
+}
+
+.timeline-bar.is-clipped-end {
+    border-top-right-radius: 2px;
+    border-bottom-right-radius: 2px;
+}
+
+.timeline-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    margin-top: 14px;
+}
+
+.timeline-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    max-width: 100%;
+    padding: 5px 9px;
+    border: 1px solid var(--border-soft);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.03);
+    font-size: 12.5px;
+}
+
+.timeline-legend-swatch {
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    flex-shrink: 0;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.3);
+}
+
+.timeline-legend-title {
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+}
+
+.timeline-legend-time {
+    color: var(--text-muted);
+    white-space: nowrap;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.timeline-tooltip {
+    position: fixed;
+    z-index: 1500;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: max-content;
+    max-width: min(280px, calc(100vw - 16px));
+    padding: 10px 12px;
+    border: 1px solid #4a4a4e;
+    border-radius: 10px;
+    background: #1c1c1e;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+    color: var(--text);
+    font-size: 12.5px;
+    line-height: 1.35;
+    pointer-events: none;
+}
+
+.timeline-tooltip-title {
+    font-size: 13.5px;
+    overflow-wrap: anywhere;
+}
+
+.timeline-tooltip-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 14px;
+}
+
+.timeline-tooltip-key {
+    color: var(--text-muted);
+}
+
+@media (max-width: 640px) {
+    .timeline-panel-head {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .timeline-nav {
+        justify-content: space-between;
+    }
+
+    .timeline-date-label {
+        flex: 1 1 150px;
+        min-width: 0;
+        white-space: normal;
+    }
+
+    .timeline-legend-title {
+        max-width: 150px;
+    }
 }

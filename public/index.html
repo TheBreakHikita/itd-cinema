@@ -8,11 +8,11 @@
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <script src="/config.js"></script>
     <script src="/js/boot.js"></script>
-    <link rel="stylesheet" href="/style.css?v=20261231-1">
+    <link rel="stylesheet" href="/style.css?v=20261231-2">
     <script src="/js/common.js?v=20261226-1" defer></script>
     <script src="/js/snow.js?v=20261226-1" defer></script>
     <script src="/js/emoji-data.js?v=20261226-1" defer></script>
-    <script src="/js/viewer.js?v=20261231-1" defer></script>
+    <script src="/js/viewer.js?v=20261231-2" defer></script>
 </head>
 <body class="viewer-page">
     <header class="topbar">
@@ -22,6 +22,7 @@
         </h1>
         <nav class="topbar-actions">
             <button id="logout-btn" class="btn btn-secondary nick-change-btn hidden" type="button" aria-label="Сменить ник" title="Сменить ник">
+                <span id="nick-change-emoji" class="nick-change-emoji hidden" aria-hidden="true"></span>
                 <span class="label-long">Сменить ник</span>
                 <span class="label-short">Ник</span>
             </button>
@@ -149,10 +150,10 @@
                 </div>
                 <div class="chat-header-actions">
                     <span id="online-count" class="online-pill" title="Зрителей в зале">0 онлайн</span>
-                    <button id="chat-sound-btn" class="chat-sound-btn" type="button" aria-pressed="true" aria-label="Выключить звук уведомлений чата" title="Выключить звук уведомлений чата">
+                    <button id="chat-sound-btn" class="chat-sound-btn" type="button" aria-pressed="true" aria-label="Выключить уведомления чата" title="Выключить уведомления чата">
                         <svg class="chat-sound-icon icon-sound-on" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"></path><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>
                         <svg class="chat-sound-icon icon-sound-off" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"></path><path d="m22 9-6 6"></path><path d="m16 9 6 6"></path></svg>
-                        <span id="chat-sound-label" class="chat-sound-label">Звук вкл</span>
+                        <span id="chat-sound-label" class="chat-sound-label">Уведы</span>
                     </button>
                 </div>
             </div>
